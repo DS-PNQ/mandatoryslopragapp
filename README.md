@@ -96,7 +96,7 @@ Then set `MIOTTS_URL=http://127.0.0.1:8001` (and `MIOTTS_PRESET` if the preset h
 ## How a question is answered
 
 1. **Embed.** The question is tokenized (LaTeX commands kept as words, so `\nabla` matches "nabla") and folded into the LSA space built from the notes: TF-IDF, then a truncated SVD to 64 dimensions.
-2. **Probe.** The nearest 8 of 32 e-means cells are scanned and the passages in them ranked by cosine similarity. The page reports how many passages were scanned and the recall against an exhaustive scan.
+2. **Probe.** The nearest 16 of 64 e-means cells are scanned and the passages in them ranked by cosine similarity. The page reports how many passages were scanned and the recall against an exhaustive scan.
 3. **Fuse.** BM25 ranks all passages lexically. With an embedding server configured, a neural dense ranking is added as a third list (see below). Reciprocal rank fusion (k = 60) combines the lists.
 4. **Rerank.** With a reranker configured, the 20 best fused passages are scored by a cross-encoder that reads the question and each passage together, and the top 6 go to the model. Without one, the top 6 fused passages do.
 5. **Write.** The model writes JSON Lines in a small block vocabulary (paragraph, equation, steps, statement, caveat, animation, follow-ups). The server validates each line and translates it into A2UI components, so the model can never place a component outside the catalog or inject HTML.
@@ -157,7 +157,7 @@ What this says:
 - **EmbeddingGemma 2 is the CPU and low-memory choice.** It is 4× faster per question and 2.7× faster at embedding the library on a CPU, at half the size. The Colab notebook uses it when Qwen3 does not fit on the GPU next to Bonsai.
 - **Fusion weights mattered more than the model.** The usual hybrid recipe, equal-weight RRF with BM25, lowered both models, since on these questions the lexical lists are much weaker than the dense one. `bench/fusion-eval.ts` swept the weights: any weight that let BM25 or LSA reorder the dense list lowered hit@1, and on 12 exact-term questions (theorem names, acronyms: `bench/retrieval-eval-terms.json`) adding BM25 and LSA at any weight changed nothing for either model (Qwen3 92% hit@1, equal to the lexical baseline; EmbeddingGemma 2 83%). So the dense order now decides.
 - **The reranker adds a little, at a cost on CPU.** Over Qwen3's dense ranking it fixed one more question (94.2% hit@1, MRR 0.971) but took 10.8 s per question to score 20 passages on 4 CPU threads, so the notebook starts it only on the GPU.
-- **Prompt and truncation.** EmbeddingGemma 2's "search result" prompt edged out "question answering" (MRR 0.851 vs 0.835) and is the default (`LEMMA_EMBED_GEMMA_TASK`). Truncating to 256 dimensions cost 6 points of hit@1 for no practical saving on a 110-passage library.
+- **Prompt and truncation.** EmbeddingGemma 2's "search result" prompt edged out "question answering" (MRR 0.851 vs 0.835) and is the default (`LEMMA_EMBED_GEMMA_TASK`). Truncating to 256 dimensions cost 6 points of hit@1 for no practical saving on a 110-passage library. (These measurements were made on the earlier 21-note, 110-passage library, before the 10 notes added with study mode; they have not been rerun.)
 
 Caveats: 52 questions is a small set (one question is about 2 points), the notes library is the only corpus measured, and uploads were not evaluated. Run it yourself with the servers above:
 
@@ -176,7 +176,7 @@ EVAL_QWEN_URL=http://127.0.0.1:8202/v1 EVAL_GEMMA_URL=http://127.0.0.1:8201/v1 n
 - the paper's scaling laws for the peak step α₀ (Eq. 6) and batch size B (Eq. 7)
 - k = 4√n rounded to a power of two, as in the paper's IVF experiments
 
-The Library page (`/library`) shows the result against Lloyd's algorithm, as medians over 9 seeds. On this corpus e-means beats Lloyd's 25-iteration loss with a 12-epoch budget, not the 1.4–2.6 epochs the paper reports. That is expected: the paper's laws are fitted on millions of vectors, and here there are 110 vectors, about 3.4 per cell.
+The Library page (`/library`) shows the result against Lloyd's algorithm, as medians over 9 seeds. On this corpus (163 passages, k = 64) the median e-means run beats Lloyd's 25-iteration loss from a 3-epoch budget, near the 1.4–2.6 epochs the paper reports; on the earlier 110-passage library it took 12 epochs. The paper's laws are fitted on millions of vectors, and here there are about 2.5 vectors per cell, so treat the match as luck of scale rather than confirmation.
 
 ## Models
 
@@ -288,7 +288,7 @@ Measured with `npm run bench` on a 1.48M-character upload (the size cap), 4 vCPU
 |---|---|---|
 | First question about a selection (tokenize, index, score) | 129 ms | 30 ms |
 | Later questions (cached index, score only) | 2.1 ms | 2.3 ms |
-| Library search (110 passages, LSA + IVF + BM25 + RRF) | 0.08 ms | not ported |
+| Library search (110 passages at the time, LSA + IVF + BM25 + RRF) | 0.08 ms | not ported |
 
 The cache is the larger win (every question after the first skips tokenizing in either language), and the Rust core makes the first question 4.3× faster. Library search and the index build were not ported: at 0.08 ms per query and about a second at build time, there is nothing to gain.
 
@@ -302,13 +302,50 @@ Other speedups: narration lines are voiced three at a time (`MIOTTS_CONCURRENCY`
 npm test
 ```
 
-The tests run the Opus and LFM3 paths against local mock servers (no keys or network), and check that every message the agent emits passes the A2UI `MessageProcessor`'s validation for the catalog. They also cover the reasoning-trace filter, the markdown sanitizer, PDF/Word/image parsing, upload retrieval, the Manim scene validator (which needs only `python3`), the MioTTS client against a mock of its API, the neural retrieval stages against mock embedding and rerank endpoints (including a dead endpoint, dense-first ranking, and EmbeddingGemma 2's prompts), and the animation pipeline end to end against a mock Bonsai server (scene call with reasoning off, two repairs, storyboard fallback). The render tests run when `MANIM_PYTHON` points at a Python with Manim installed; they render the storyboard, the prompt's example scene, and a scene that uses old Manim names and a bad `narrate()` index, and run the code shown in the chat with the Manim CLI. `tests/native-core.test.ts` checks the Rust core against the TypeScript tokenizer and BM25.
+The tests run the Opus and LFM3 paths against local mock servers (no keys or network), and check that every message the agent emits passes the A2UI `MessageProcessor`'s validation for the catalog. They also cover the reasoning-trace filter, the markdown sanitizer, PDF/Word/image parsing, upload retrieval, the Manim scene validator (which needs only `python3`), the MioTTS client against a mock of its API, the neural retrieval stages against mock embedding and rerank endpoints (including a dead endpoint, dense-first ranking, and EmbeddingGemma 2's prompts), and the animation pipeline end to end against a mock Bonsai server (scene call with reasoning off, two repairs, storyboard fallback). The render tests run when `MANIM_PYTHON` points at a Python with Manim installed; they render the storyboard, the prompt's example scene, and a scene that uses old Manim names and a bad `narrate()` index, and run the code shown in the chat with the Manim CLI. `tests/native-core.test.ts` checks the Rust core against the TypeScript tokenizer and BM25. `tests/study.test.ts` checks the study bank (a card for every section, valid answers), the bank picker, the quiz and deck A2UI messages, and study sessions from the bank and from a mock Opus.
 
 ## Deploy on Vercel
 
 The repository deploys as a standard Next.js project; `vercel.json` sets the build command. In the Vercel project settings, add `ANTHROPIC_API_KEY` and/or `OPENROUTER_API_KEY` as environment variables. A local `LFM3_BASE_URL` will not be reachable from Vercel, so use OpenRouter for LFM3 there.
 
 Vercel functions accept request bodies up to 4.5 MB, so uploads are limited to about that size there, and Manim is not available, so animation answers show their scene code instead of a video.
+
+## Quiz and flashcard modes
+
+The composer has three modes: **Ask**, **Quiz** and **Flashcards**. In a study mode the text box takes a topic ("convergence tests", "Markov chains", or "anything" for a mix of the whole library) and the reply is an interactive quiz or deck instead of an answer. The empty notebook also offers study starters, and every quiz or deck ends with follow-ups to switch mode, go again, or ask about a section.
+
+Study sessions are built on A2UI like answers are:
+
+- **Four new catalog components.** `Quiz` holds `QuizItem` children (prompt, choices, answer index, explanation, source); `Flashcards` holds `Flashcard` children (front, back, source). They are defined with Zod in `lib/a2ui/catalog-api.ts`, emitted by `SurfaceWriter.quiz()` / `.flashcards()`, and rendered in `components/catalog.tsx`.
+- **Progress is A2UI data.** The agent seeds `/quiz` (picks, results, round) and `/deck` (order, position, flipped side, known cards) in the surface's data model. The renderer writes the learner's picks and deck moves back into the same model, so the parent (score bar, "Retry the 3 missed", deck position) and the children (picked choice, flipped card) share state through A2UI data rather than React state.
+- **Actions.** "Explain this" on a question or card dispatches an `ask` action; follow-ups such as "Flashcards on series" dispatch a `study` action with `{mode, topic}`. The page routes both.
+
+Where the questions come from:
+
+1. **A model, when one is configured.** The topic is searched like a question (uploads and library, with the neural stages when set), and the model writes multiple-choice questions or cards as JSON Lines from the passages, each citing its passage. Lines are validated with Zod: one correct answer in range, distinct choices, citations only to passages it was given.
+2. **The study bank otherwise**, or if the model returns fewer than three usable items. `content/study/` has hand-written items for every note: 163 flashcards (one per section) and 92 quiz questions. Items are matched to the retrieved sections, using up the best-matching note first so a weak match on a common word such as "theorem" does not pull in another topic. Choices are shuffled per session. The sections used are listed and cited like an answer's sources.
+
+Writing questions from your own uploads needs a model; without one, a study session uses the library and says so. Flashcards: Space flips, then 1 or ← for again and 2 or → for got it; a card marked again returns at the end of the deck.
+
+The request is the same `/api/ask` stream with `"mode": "quiz"` or `"flashcards"` (and optionally `"count"`, 3–15; the defaults are 6 questions and 10 cards).
+
+### Adding study items
+
+Each file in `content/study/` is named after a note and has `note: <id>` frontmatter. Under each `## ` heading (a section heading of that note, matched exactly), items are separated by blank lines:
+
+```
+## Ratio and root tests
+card: What does the ratio test conclude when $L = 1$?
+back: Nothing: the test is inconclusive.
+
+quiz: Applying the ratio test to $\sum n^2/2^n$ gives $L =$
+- $0$
++ $\frac12$
+- $1$
+why: $\frac{(n+1)^2}{2n^2} \to \frac12$.
+```
+
+`+` marks the one correct choice (two to five choices). `npm run index` validates every file against the notes and fails on a heading that does not match, a quiz item without exactly one correct choice, or a malformed item.
 
 ## Adding notes
 
@@ -327,7 +364,9 @@ LemmaSlop is released under the [MIT License](LICENSE). The project-scoped skill
 ## Layout
 
 ```
-content/notes/              the library (21 notes, 110 passages)
+content/notes/              the library (31 notes, 163 passages)
+content/study/              the study bank: flashcards and quiz questions per note section
+lib/study/                  study bank parser and the quiz / flashcard session pipeline
 lib/rag/                    tokenizer, LSA, e-means, IVF + BM25, neural embeddings + reranker
 lib/uploads/                file parsing (PDF, Word, text, images), scanned-PDF transcription and upload retrieval
 lib/manim/render.ts         Manim render service (sandbox, queue, cleanup)

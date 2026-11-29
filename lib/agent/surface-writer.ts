@@ -2,7 +2,17 @@
 // one answer surface. Components are upserted by id, so the root Page is
 // re-sent with a longer child list each time a block arrives.
 
-import {MATH_CATALOG_ID, type AnimationEntry, type SourceEntry, type TraceEntry} from '../a2ui/catalog-api';
+import {
+  MATH_CATALOG_ID,
+  type AnimationEntry,
+  type CardEntry,
+  type DeckState,
+  type QuizEntry,
+  type QuizState,
+  type SourceEntry,
+  type StudyMode,
+  type TraceEntry,
+} from '../a2ui/catalog-api';
 import type {Block} from './blocks';
 
 export type A2uiMessage = {version: '1.0'} & Record<string, unknown>;
@@ -32,12 +42,13 @@ export class SurfaceWriter {
     this.send('updateDataModel', {path, value});
   }
 
-  begin(question: string) {
+  /** Opens the surface. `mode` marks a quiz or flashcard session instead of a question. */
+  begin(question: string, mode?: StudyMode) {
     this.send('createSurface', {catalogId: MATH_CATALOG_ID});
     this.data('/', {question, status: {text: 'Searching your sources', busy: true}, sources: [], trace: null, anims: {}});
     this.body.push('question', 'status');
     this.components([
-      {id: 'question', component: 'Question', text: {'@path': '/question'}},
+      {id: 'question', component: 'Question', text: {'@path': '/question'}, ...(mode ? {mode} : {})},
       {id: 'status', component: 'Status', text: {'@path': '/status/text'}, busy: {'@path': '/status/busy'}},
     ]);
   }
@@ -124,6 +135,72 @@ export class SurfaceWriter {
       }
     }
     // Keep the status line directly under the question; content goes after it.
+    this.body.push(id);
+    this.components(added);
+    return id;
+  }
+
+  /** Adds a multiple-choice quiz. Progress lives at `/quiz` in the data model. */
+  quiz(title: string, items: QuizEntry[]): string {
+    const id = `b${++this.blockCount}`;
+    const state: QuizState = {total: items.length, picks: {}, results: {}, round: 1};
+    this.data('/quiz', state);
+    const itemIds = items.map((_, i) => `${id}q${i + 1}`);
+    const added: Component[] = items.map((q, i) => ({
+      id: itemIds[i],
+      component: 'QuizItem',
+      qid: `q${i + 1}`,
+      prompt: q.prompt,
+      choices: q.choices,
+      answer: q.answer,
+      explanation: q.why,
+      state: {'@path': '/quiz'},
+      ...(q.cite !== undefined ? {cite: String(q.cite)} : {}),
+      ...(q.source ? {source: q.source} : {}),
+      action: {event: {name: 'ask', context: {question: `Explain this quiz question: ${q.prompt}`}}},
+    }));
+    added.push({id, component: 'Quiz', title, items: itemIds, state: {'@path': '/quiz'}});
+    this.body.push(id);
+    this.components(added);
+    return id;
+  }
+
+  /** Adds a flashcard deck. Progress lives at `/deck` in the data model. */
+  flashcards(title: string, cards: CardEntry[]): string {
+    const id = `b${++this.blockCount}`;
+    const state: DeckState = {total: cards.length, order: cards.map((_, i) => i), pos: 0, flipped: false, known: [], reviews: 0};
+    this.data('/deck', state);
+    const cardIds = cards.map((_, i) => `${id}c${i + 1}`);
+    const added: Component[] = cards.map((c, i) => ({
+      id: cardIds[i],
+      component: 'Flashcard',
+      front: c.front,
+      back: c.back,
+      state: {'@path': '/deck'},
+      ...(c.cite !== undefined ? {cite: String(c.cite)} : {}),
+      ...(c.source ? {source: c.source} : {}),
+      action: {event: {name: 'ask', context: {question: `Explain this in more depth: ${c.front}`}}},
+    }));
+    added.push({id, component: 'Flashcards', title, cards: cardIds, state: {'@path': '/deck'}});
+    this.body.push(id);
+    this.components(added);
+    return id;
+  }
+
+  /**
+   * Adds follow-up buttons that each dispatch their own A2UI action, e.g. a
+   * question (`ask`) or a new study session (`study`).
+   */
+  actions(items: {label: string; name: 'ask' | 'study'; context: Record<string, string>}[]): string {
+    const id = `b${++this.blockCount}`;
+    const itemIds = items.map((_, i) => `${id}f${i + 1}`);
+    const added: Component[] = items.map((item, i) => ({
+      id: itemIds[i],
+      component: 'FollowUp',
+      label: item.label,
+      action: {event: {name: item.name, context: item.context}},
+    }));
+    added.push({id, component: 'FollowUps', items: itemIds});
     this.body.push(id);
     this.components(added);
     return id;
