@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {answer, type Engine, type StreamEvent, type Turn} from '@/lib/agent/answer';
 import {AttachmentListSchema} from '@/lib/uploads/retrieve';
+import {study} from '@/lib/study/session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,6 +16,9 @@ const AskSchema = z.object({
   attachments: AttachmentListSchema.optional(),
   useLibrary: z.boolean().optional(),
   animate: z.boolean().optional(),
+  /** answer (default) asks a question; quiz and flashcards start a study session on the topic in `question`. */
+  mode: z.enum(['answer', 'quiz', 'flashcards']).optional().catch(undefined),
+  count: z.number().int().min(3).max(15).optional().catch(undefined),
 });
 
 function cleanHistory(raw: unknown): Turn[] {
@@ -46,6 +50,22 @@ export async function POST(request: Request): Promise<Response> {
     async start(controller) {
       const send = (e: StreamEvent) => controller.enqueue(encoder.encode(`${JSON.stringify(e)}\n`));
       try {
+        if (body.mode === 'quiz' || body.mode === 'flashcards') {
+          await study(
+            {
+              mode: body.mode,
+              topic: body.question,
+              surfaceId,
+              engine: body.engine as Engine | undefined,
+              attachments: body.attachments,
+              useLibrary: body.useLibrary,
+              count: body.count,
+            },
+            send,
+            request.signal,
+          );
+          return;
+        }
         await answer(
           {
             question: body.question,

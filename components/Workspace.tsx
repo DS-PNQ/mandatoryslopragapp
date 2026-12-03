@@ -13,9 +13,11 @@ import {
   type KeyboardEvent,
 } from 'react';
 import {mathCatalog} from './catalog';
-import {AlertCircle, ArrowUp, BookOpen, FileText, Film, ImageIcon, PanelLeft, Paperclip, RotateCcw, Upload, X} from './icons';
+import {AlertCircle, ArrowUp, BookOpen, FileText, Film, ImageIcon, Layers, ListChecks, PanelLeft, Paperclip, RotateCcw, Upload, X} from './icons';
 import {loadSources, putSource, readPref, removeSource, shrinkImage, writePref, type NotebookSource} from './source-store';
 import {SourcesPanel, type OcrProgress, type PendingUpload} from './SourcesPanel';
+
+type Mode = 'answer' | 'quiz' | 'flashcards';
 
 interface Entry {
   surfaceId: string;
@@ -24,7 +26,22 @@ interface Entry {
   transcript?: string;
   error?: string;
   animate?: boolean;
+  mode?: Mode;
 }
+
+const MODES: {id: Mode; label: string; placeholder: string}[] = [
+  {id: 'answer', label: 'Ask', placeholder: 'Ask a question'},
+  {id: 'quiz', label: 'Quiz', placeholder: 'Quiz me on a topic, e.g. convergence tests (or "anything")'},
+  {id: 'flashcards', label: 'Flashcards', placeholder: 'Flashcards on a topic, e.g. eigenvalues (or "anything")'},
+];
+
+const STUDY_STARTERS: {mode: Exclude<Mode, 'answer'>; topic: string; label: string}[] = [
+  {mode: 'quiz', topic: 'convergence tests for series', label: 'Quiz: convergence tests for series'},
+  {mode: 'quiz', topic: 'Markov chains', label: 'Quiz: Markov chains'},
+  {mode: 'flashcards', topic: 'eigenvalues and diagonalization', label: 'Flashcards: eigenvalues'},
+  {mode: 'flashcards', topic: 'vector calculus theorems', label: 'Flashcards: Green, Stokes and Gauss'},
+  {mode: 'quiz', topic: 'anything', label: 'Quiz: a mix of everything'},
+];
 
 interface Starter {
   area: string;
@@ -83,14 +100,15 @@ export function Workspace({
   const ocrAvailable = ocr.available;
   const [useLibrary, setUseLibraryState] = useState(true);
   const [animate, setAnimate] = useState(false);
+  const [mode, setMode] = useState<Mode>('answer');
   const [panelOpen, setPanelOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
 
   // Refs let the stable `ask` callback read the latest state.
-  const state = useRef({engine, entries, sources, useLibrary, animate});
-  state.current = {engine, entries, sources, useLibrary, animate};
-  const askRef = useRef<(q: string, opts?: {animate?: boolean}) => void>(() => {});
+  const state = useRef({engine, entries, sources, useLibrary, animate, mode});
+  state.current = {engine, entries, sources, useLibrary, animate, mode};
+  const askRef = useRef<(q: string, opts?: {animate?: boolean; mode?: Mode}) => void>(() => {});
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -99,7 +117,12 @@ export function Workspace({
     () =>
       new MessageProcessor<ReactCatalogComponent>([mathCatalog], (action) => {
         const q = action.context?.question;
-        if (action.name === 'ask' && typeof q === 'string') askRef.current(q);
+        if (action.name === 'ask' && typeof q === 'string') askRef.current(q, {mode: 'answer'});
+        // Study follow-ups start a new quiz or deck on a topic.
+        const topic = action.context?.topic;
+        const studyMode = action.context?.mode;
+        if (action.name === 'study' && typeof topic === 'string' && (studyMode === 'quiz' || studyMode === 'flashcards'))
+          askRef.current(topic, {mode: studyMode});
       }),
   );
 
@@ -244,7 +267,7 @@ export function Workspace({
   }, []);
 
   const ask = useCallback(
-    async (raw: string, opts: {animate?: boolean} = {}) => {
+    async (raw: string, opts: {animate?: boolean; mode?: Mode} = {}) => {
       const question = raw.trim();
       if (!question) return;
       const now = state.current;
@@ -257,8 +280,9 @@ export function Workspace({
       const attachments = now.sources
         .filter((s) => s.enabled)
         .map(({id, name, kind, text, pages, media}) => ({id, name, kind, text, ...(pages ? {pages} : {}), ...(media ? {media} : {})}));
-      const wantAnimation = opts.animate ?? now.animate;
-      setEntries((list) => [...list, {surfaceId, question, state: 'streaming', animate: wantAnimation}]);
+      const entryMode = opts.mode ?? now.mode;
+      const wantAnimation = entryMode === 'answer' && (opts.animate ?? now.animate);
+      setEntries((list) => [...list, {surfaceId, question, state: 'streaming', animate: wantAnimation, mode: entryMode}]);
       setDraft('');
       setAnimate(false);
       requestAnimationFrame(() => endRef.current?.scrollIntoView({behavior: 'smooth', block: 'end'}));
@@ -275,6 +299,7 @@ export function Workspace({
             attachments,
             useLibrary: now.useLibrary,
             animate: wantAnimation,
+            mode: entryMode,
           }),
         });
         if (!res.ok || !res.body) {
@@ -447,6 +472,19 @@ export function Workspace({
               ))}
             </div>
 
+            <div className="starter-card starter-study">
+              <p className="starter-area">
+                <ListChecks size={16} /> Study: quizzes and flashcards
+              </p>
+              <div className="starter-row">
+                {STUDY_STARTERS.map((s) => (
+                  <button key={s.label} type="button" className="starter" onClick={() => void ask(s.topic, {mode: s.mode})}>
+                    {s.mode === 'quiz' ? <ListChecks size={15} /> : <Layers size={15} />} {s.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="starter-card starter-animate">
               <p className="starter-area">
                 <Film size={16} /> Animated with Manim
@@ -476,7 +514,7 @@ export function Workspace({
                   <p className="answer-error" role="alert">
                     <AlertCircle size={18} />
                     <span>{e.error}</span>
-                    <button type="button" className="text-button" onClick={() => void ask(e.question, {animate: e.animate})}>
+                    <button type="button" className="text-button" onClick={() => void ask(e.question, {animate: e.animate, mode: e.mode})}>
                       <RotateCcw size={16} /> Ask again
                     </button>
                   </p>
@@ -515,7 +553,7 @@ export function Workspace({
               </ul>
             ) : null}
             <label htmlFor="question" className="visually-hidden">
-              Your question
+              {mode === 'answer' ? 'Your question' : 'Topic to study'}
             </label>
             <textarea
               id="question"
@@ -526,16 +564,29 @@ export function Workspace({
               onPaste={onPaste}
               rows={2}
               maxLength={2000}
-              placeholder="Ask a question"
+              placeholder={MODES.find((m) => m.id === mode)!.placeholder}
             />
             <div className="composer-bar">
               <div className="composer-tools">
                 <button type="button" className="icon-button" onClick={pickFiles} aria-label="Add files">
                   <Paperclip />
                 </button>
+                <fieldset className="segmented mode-switch">
+                  <legend className="visually-hidden">Mode</legend>
+                  {MODES.map((m) => (
+                    <label key={m.id}>
+                      <input type="radio" name="mode" value={m.id} checked={mode === m.id} onChange={() => setMode(m.id)} />
+                      <span>
+                        {m.id === 'quiz' ? <ListChecks size={14} /> : m.id === 'flashcards' ? <Layers size={14} /> : null}
+                        {m.label}
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
                 <button
                   type="button"
                   className="toggle"
+                  hidden={mode !== 'answer'}
                   aria-pressed={animate}
                   onClick={() => setAnimate((v) => !v)}
                   title="Ask for a Manim animation with the answer"
@@ -563,7 +614,12 @@ export function Workspace({
                   </fieldset>
                 ) : null}
               </div>
-              <button type="submit" className="send" disabled={busy || !draft.trim()} aria-label={busy ? 'Answering' : 'Ask'}>
+              <button
+                type="submit"
+                className="send"
+                disabled={busy || !draft.trim()}
+                aria-label={busy ? 'Answering' : mode === 'quiz' ? 'Start the quiz' : mode === 'flashcards' ? 'Make the flashcards' : 'Ask'}
+              >
                 <ArrowUp size={20} />
               </button>
             </div>

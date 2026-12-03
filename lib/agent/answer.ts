@@ -121,7 +121,7 @@ Example of a complete answer to "What is the derivative of x^3?" given a passage
 {"t":"followups","items":["What is the chain rule?","How do you differentiate e^x?"]}`;
 
 /** One numbered source given to the model: a text passage or a visual. */
-interface PromptSource {
+export interface PromptSource {
   entry: SourceEntry;
   text: string;
   /** XML attributes that tell the model where the passage came from. */
@@ -137,7 +137,7 @@ function excerpt(text: string): string {
   return text.length > 420 ? `${text.slice(0, 417).trimEnd()}…` : text;
 }
 
-function libraryEntry(p: RetrievedPassage, n: number): PromptSource {
+export function libraryEntry(p: RetrievedPassage, n: number): PromptSource {
   return {
     entry: {
       n,
@@ -158,7 +158,7 @@ function libraryEntry(p: RetrievedPassage, n: number): PromptSource {
   };
 }
 
-function uploadEntry(c: RankedUploadChunk, n: number): PromptSource {
+export function uploadEntry(c: RankedUploadChunk, n: number): PromptSource {
   return {
     entry: {
       n,
@@ -204,7 +204,7 @@ function visualEntry(a: Attachment, n: number): PromptSource {
   };
 }
 
-function formatPassages(sources: PromptSource[]): string {
+export function formatPassages(sources: PromptSource[]): string {
   return sources
     .filter((s) => !s.visual)
     .map((s) => `<passage n="${s.entry.n}" ${s.attrs}>\n${s.text}\n</passage>`)
@@ -676,7 +676,7 @@ async function repairScene(
 }
 
 /** One non-streaming-to-the-user completion, used for scenes and repairs. */
-async function complete(engine: EngineInfo, system: string, user: string, maxTokens: number, signal?: AbortSignal): Promise<string> {
+export async function complete(engine: EngineInfo, system: string, user: string, maxTokens: number, signal?: AbortSignal): Promise<string> {
   const spec = localSpec(engine.id);
   if (spec) {
     let text = '';
@@ -696,18 +696,22 @@ async function complete(engine: EngineInfo, system: string, user: string, maxTok
     return text;
   }
   const client = new Anthropic();
-  const msg = await client.beta.messages.create(
-    {
-      model: MODEL,
-      max_tokens: 32000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: {effort: 'medium'},
-      system,
-      messages: [{role: 'user', content: user}],
-    },
-    {signal},
-  );
+  // Streamed and collected: the SDK refuses non-streaming requests with a
+  // max_tokens this large, since they could outlast its HTTP timeout.
+  const msg = await client.beta.messages
+    .stream(
+      {
+        model: MODEL,
+        max_tokens: 32000,
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+        output_config: {effort: 'medium'},
+        system,
+        messages: [{role: 'user', content: user}],
+      },
+      {signal},
+    )
+    .finalMessage();
   return msg.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
 }
 
