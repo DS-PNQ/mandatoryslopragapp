@@ -95,12 +95,24 @@ Then set `MIOTTS_URL=http://127.0.0.1:8001` (and `MIOTTS_PRESET` if the preset h
 
 ## How a question is answered
 
-1. **Embed.** The question is tokenized (LaTeX commands kept as words, so `\nabla` matches "nabla") and folded into the LSA space built from the notes: TF-IDF, then a truncated SVD to 64 dimensions.
-2. **Probe.** The nearest 16 of 64 e-means cells are scanned and the passages in them ranked by cosine similarity. The page reports how many passages were scanned and the recall against an exhaustive scan.
-3. **Fuse.** BM25 ranks all passages lexically. With an embedding server configured, a neural dense ranking is added as a third list (see below). Reciprocal rank fusion (k = 60) combines the lists.
-4. **Rerank.** With a reranker configured, the 20 best fused passages are scored by a cross-encoder that reads the question and each passage together, and the top 6 go to the model. Without one, the top 6 fused passages do.
-5. **Write.** The model writes JSON Lines in a small block vocabulary (paragraph, equation, steps, statement, caveat, animation, follow-ups). The server validates each line and translates it into A2UI components, so the model can never place a component outside the catalog or inject HTML.
-6. **Render.** The browser's A2UI `MessageProcessor` applies the messages as they arrive. Markdown is escaped before parsing, links are dropped, and KaTeX runs with `trust: false`.
+1. **Match.** The question is split into WordPiece tokens and looked up in a learned sparse index: a document encoder weighted every passage's terms, including related ones it never uses, ahead of time. No model runs when you ask. This ranking decides the order.
+2. **Embed.** The question is also tokenized by word (LaTeX commands kept as words, so `\nabla` matches "nabla") and folded into the LSA space built from the notes: TF-IDF, then a truncated SVD to 64 dimensions.
+3. **Probe.** The nearest 16 of 64 e-means cells are scanned and the passages in them ranked by cosine similarity. The page reports how many passages were scanned and the recall against an exhaustive scan.
+4. **Fuse.** BM25 ranks all passages lexically. Reciprocal rank fusion (k = 60) combines the lists, with BM25 and the LSA ranking only breaking ties and filling in after the leading one. With an embedding server configured, a neural dense ranking leads instead of the sparse one (see below).
+5. **Rerank.** With a reranker configured, the 20 best fused passages are scored by a cross-encoder that reads the question and each passage together, and the top 6 go to the model. Without one, the top 6 fused passages do.
+6. **Write.** The model writes JSON Lines in a small block vocabulary (paragraph, equation, steps, statement, caveat, animation, follow-ups). The server validates each line and translates it into A2UI components, so the model can never place a component outside the catalog or inject HTML.
+7. **Render.** The browser's A2UI `MessageProcessor` applies the messages as they arrive. Markdown is escaped before parsing, links are dropped, and KaTeX runs with `trust: false`.
+
+### Retrieval without a model
+
+On the current 163-passage library, measured with `npx tsx bench/builtin-eval.ts` (hit@1 / recall@6 / MRR@10, under 1 ms per question in both cases):
+
+| Built-in retrieval | 52 tuning questions | 50 held-out questions | 12 exact terms |
+|---|---|---|---|
+| LSA + e-means + BM25 (`LEMMA_SPARSE=off`) | 53.8% / 82.7% / 0.647 | 36.0% / 76.0% / 0.498 | 100% / 100% / 1.000 |
+| **Learned sparse first (now)** | **71.2% / 94.2% / 0.797** | **46.0% / 80.0% / 0.602** | 100% / 100% / 1.000 |
+
+The encoder is OpenSearch's [neural-sparse doc-v3-distill](https://huggingface.co/opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill) (Apache 2.0). It ran once and its weights are committed in `content/sparse/`. The research behind this choice, the alternatives measured and the limits are in [docs/low-compute-rag.md](docs/low-compute-rag.md).
 
 ## Neural retrieval (optional)
 
@@ -142,7 +154,7 @@ To decide between them for this app, `bench/embed-eval.ts` runs 52 student-style
 
 | Configuration | Hit@1 | Recall@6 | Recall@20 | MRR@10 | Per question (CPU) | Embed library (CPU) |
 |---|---|---|---|---|---|---|
-| Built-in only: LSA + e-means + BM25 | 61.5% | 86.5% | 92.3% | 0.702 | <1 ms | none |
+| Earlier built-in search: LSA + e-means + BM25 | 61.5% | 86.5% | 92.3% | 0.702 | <1 ms | none |
 | Qwen3-Embedding, equal-weight fusion (previous version) | 69.2% | 90.4% | 100% | 0.781 | 153 ms | 34 s |
 | **Qwen3-Embedding, dense-first (now)** | **92.3%** | **100%** | 100% | **0.958** | 102 ms | 31 s |
 | Qwen3-Embedding, dense-first, then Qwen3-Reranker-0.6B | 94.2% | 100% | 100% | 0.971 | 10.8 s | 31 s |
@@ -351,23 +363,32 @@ why: $\frac{(n+1)^2}{2n^2} \to \frac12$.
 
 Each file in `content/notes/` is one note with frontmatter (`id`, `title`, `area`). Every `## ` section becomes one retrievable passage. Write math in `$…$` and `$$…$$`.
 
+Then encode the notes for the sparse index, which needs Python with `torch` and `transformers` and takes about 20 seconds on a CPU:
+
+```bash
+npm run index && python scripts/encode_sparse.py && npm run index
+```
+
+If you skip this after editing a passage, the build warns and keeps the old encoding; after adding one, it falls back to LSA + BM25. `npm test` fails in both cases.
+
 ## Design
 
-Answers sit on an opaque reading sheet with near-black ink (18.9:1 contrast in light mode, 16.6:1 in dark), so the text stands clear of the liquid background; the reasoning is in `design-system/lemmaslop/pages/notebook.md`. The mark, a melting end-of-proof square, was designed with the [logo-design skill](https://github.com/kaankiziltug/logo-design-skill), installed for this project only in `.claude/skills/logo-design/`; concepts and tests are in `design-system/lemmaslop/logo/`.
+Answers sit on an opaque reading sheet with near-black ink (18.9:1 contrast in light mode, 16.6:1 in dark), so the text stands clear of the liquid background; the reasoning is in `design-system/lemmaslop/pages/notebook.md`, with the motion rules. A design critique of every screen, and what was changed, is in `design-system/lemmaslop/critique.md`. The mark, a melting end-of-proof square, was designed with the [logo-design skill](https://github.com/kaankiziltug/logo-design-skill), installed for this project only in `.claude/skills/logo-design/`; concepts and tests are in `design-system/lemmaslop/logo/`.
 
 The interface was redesigned with the [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) skill, installed for this project only in `.claude/skills/ui-ux-pro-max/` (Claude Code picks it up when working in this repository). Its design system is in `design-system/lemmaslop/`: `MASTER.md` and `tokens.css` as generated (Swiss-minimal layout, Inter), and `pages/notebook.md` for the page-level choices: a liquid theme (glass on the top bar, sources panel and pills, drifting liquid shapes behind the page), Instrument Serif for names and titles, and the palette, cloud gray and ocean teal in light mode, black and arctic blue in dark mode. Light and dark themes follow the system setting, and the sun/moon button in the top bar overrides it.
 
 ## License
 
-LemmaSlop is released under the [MIT License](LICENSE). The project-scoped skills in `.claude/skills/` keep their own licenses (UI UX Pro Max and logo-design are both MIT). Model weights are downloaded at run time under their own licenses (Ternary Bonsai, the Qwen3 embedding and reranker, EmbeddingGemma 2, and MioTTS are Apache 2.0; LFM3 has Liquid AI's license), and the default MioTTS reference voice has the use restrictions described above.
+LemmaSlop is released under the [MIT License](LICENSE). The project-scoped skills in `.claude/skills/` keep their own licenses (UI UX Pro Max and logo-design are both MIT). Model weights are downloaded at run time under their own licenses (Ternary Bonsai, the sparse encoder, the Qwen3 embedding and reranker, EmbeddingGemma 2, and MioTTS are Apache 2.0; LFM3 has Liquid AI's license), and the default MioTTS reference voice has the use restrictions described above.
 
 ## Layout
 
 ```
 content/notes/              the library (31 notes, 163 passages)
+content/sparse/             learned sparse encoding of the notes, and its vocabulary
 content/study/              the study bank: flashcards and quiz questions per note section
 lib/study/                  study bank parser and the quiz / flashcard session pipeline
-lib/rag/                    tokenizer, LSA, e-means, IVF + BM25, neural embeddings + reranker
+lib/rag/                    learned sparse index, LSA, e-means, IVF + BM25, neural embeddings + reranker
 lib/uploads/                file parsing (PDF, Word, text, images), scanned-PDF transcription and upload retrieval
 lib/manim/render.ts         Manim render service (sandbox, queue, cleanup)
 lib/manim/storyboard.ts     storyboard scene built from an answer (the animation fallback)
@@ -384,6 +405,7 @@ components/SourcesPanel.tsx the sources list
 app/api/                    ask, upload, and animation video routes
 app/library/                index report and e-means training curves
 scripts/build-index.ts      builds generated/index.json
+scripts/encode_sparse.py    encodes the notes for the sparse index
 design-system/lemmaslop/    UI UX Pro Max design system, page overrides, and logo/
 .claude/skills/             ui-ux-pro-max and logo-design, project-scoped
 colab/lemmaslop-colab.ipynb Colab notebook (Bonsai + MTP, neural retrieval, Manim, MioTTS)

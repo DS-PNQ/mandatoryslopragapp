@@ -18,7 +18,7 @@ export interface RetrievedPassage {
   fused: number;
   denseScore: number | null;
   denseRank: number | null;
-  /** Rank in the neural embedding list, when one was given. */
+  /** Rank in the leading list (neural or learned sparse), when one was given. */
   neuralRank?: number | null;
   /** Cross-encoder relevance, when the passage was reranked. */
   rerankScore?: number | null;
@@ -159,8 +159,8 @@ export class Retriever {
   }
 
   /**
-   * @param neural Optional neural dense ranking (chunk indices, best first),
-   *   fused as a third list.
+   * @param neural Optional third list to fuse (chunk indices, best first): a
+   *   neural dense ranking or the learned sparse one.
    */
   search(
     query: string,

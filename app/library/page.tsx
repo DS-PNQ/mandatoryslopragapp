@@ -1,6 +1,6 @@
 import type {Metadata} from 'next';
 import {LossChart} from '@/components/LossChart';
-import {getIndex} from '@/lib/rag/load';
+import {getIndex, getSparse} from '@/lib/rag/load';
 
 export const metadata: Metadata = {
   title: 'Library and index, LemmaSlop',
@@ -35,8 +35,10 @@ export default function LibraryPage() {
         </h1>
         <p className="library-lede">
           Each passage is a TF-IDF vector projected onto {t.d} latent dimensions. The cells come from e-means,
-          mini-batch k-means with exponential-moving-average centroids (Bessa et al., arXiv:2611.09501). A question
-          is matched against the nearest {index.ivf.nprobe} cells and fused with keyword search.
+          mini-batch k-means with exponential-moving-average centroids (Bessa et al., arXiv:2611.09501). A question{' '}
+          {getSparse()
+            ? `is ranked by a learned sparse index that needs no model when you ask; the nearest ${index.ivf.nprobe} cells and keyword search fill in behind it.`
+            : `is matched against the nearest ${index.ivf.nprobe} cells and fused with keyword search.`}
         </p>
       </header>
 

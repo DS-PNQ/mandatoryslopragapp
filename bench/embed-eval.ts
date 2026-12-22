@@ -36,7 +36,8 @@ const gemma = (extra: Record<string, string> = {}) => ({LEMMA_EMBED_URL: G!, LEM
 const qwen = {LEMMA_EMBED_URL: Qw!, LEMMA_EMBED_MODEL: 'qwen3-embedding-0.6b'};
 
 const configs: Config[] = [
-  {name: 'baseline: LSA + e-means + BM25', env: {}},
+  {name: 'old baseline: LSA + e-means + BM25', env: {LEMMA_SPARSE: 'off'}},
+  {name: 'built-in: learned sparse', env: {}},
   ...(Qw ? [{name: 'Qwen3-Embedding alone', env: qwen, denseOnly: true}] : []),
   ...(G ? [{name: 'EmbeddingGemma 2 alone, QA task', env: gemma({LEMMA_EMBED_GEMMA_TASK: 'question answering'}), denseOnly: true}] : []),
   ...(G ? [{name: 'EmbeddingGemma 2 alone, search task', env: gemma({LEMMA_EMBED_GEMMA_TASK: 'search result'}), denseOnly: true}] : []),
@@ -53,7 +54,7 @@ const configs: Config[] = [
 const only = process.env.EVAL_ONLY?.toLowerCase();
 const selected = only ? configs.filter((c) => c.name.toLowerCase().includes(only)) : configs;
 
-const KEYS = ['LEMMA_EMBED_URL', 'LEMMA_EMBED_MODEL', 'LEMMA_EMBED_DIM', 'LEMMA_EMBED_GEMMA_TASK', 'LEMMA_RERANK_URL', 'LEMMA_FUSION_WEIGHTS'];
+const KEYS = ['LEMMA_EMBED_URL', 'LEMMA_EMBED_MODEL', 'LEMMA_EMBED_DIM', 'LEMMA_EMBED_GEMMA_TASK', 'LEMMA_RERANK_URL', 'LEMMA_FUSION_WEIGHTS', 'LEMMA_SPARSE'];
 
 async function rankedIds(cfg: Config, q: string): Promise<string[]> {
   if (cfg.denseOnly) {

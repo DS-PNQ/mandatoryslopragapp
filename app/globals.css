@@ -640,8 +640,8 @@ code {
 }
 .session-list a {
   display: grid;
-  grid-template-columns: 2em minmax(0, 1fr);
-  gap: 4px;
+  grid-template-columns: 1.4em minmax(0, 1fr);
+  gap: 6px;
   padding: 8px;
   border-radius: var(--radius-sm);
   color: var(--color-body);
@@ -653,10 +653,8 @@ code {
   background: var(--color-background);
 }
 .session-n {
-  font-family: var(--mono);
-  font-size: 12px;
   color: var(--ink-3);
-  padding-top: 1px;
+  padding-top: 2px;
 }
 .session-list li[data-state='streaming'] .session-n {
   color: var(--accent);
@@ -698,7 +696,8 @@ code {
   width: 100%;
   max-width: 920px;
   margin: 0 auto;
-  padding: clamp(32px, 8vh, 88px) clamp(16px, 4vw, 48px) var(--space-xl);
+  padding: clamp(28px, 6vh, 72px) clamp(16px, 4vw, 48px) var(--space-lg);
+  container-type: inline-size;
 }
 .empty-title {
   margin: 0;
@@ -725,32 +724,6 @@ code {
   margin-top: var(--space-lg);
 }
 
-.starter-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
-  gap: 12px;
-  margin-top: var(--space-2xl);
-}
-.starter-card {
-  display: grid;
-  align-content: start;
-  gap: 2px;
-  padding: 14px 10px 10px;
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-lg);
-  background: var(--color-card);
-}
-.starter-area {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 6px 6px;
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--color-muted-foreground);
-}
 .starter {
   display: block;
   width: 100%;
@@ -769,18 +742,6 @@ code {
 .starter:hover {
   background: var(--color-primary-wash);
   color: var(--color-foreground);
-}
-.starter-animate {
-  margin-top: 12px;
-  border-color: color-mix(in srgb, var(--color-accent) 35%, var(--color-hairline));
-}
-.starter-animate .starter-area {
-  color: var(--color-accent-text);
-}
-.starter-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-  gap: 2px;
 }
 
 /* ---------- Answers ---------- */
@@ -872,6 +833,14 @@ code {
   border-radius: 4px;
   transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease);
 }
+a.cite {
+  position: relative;
+}
+a.cite::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
 a.cite:hover {
   background: var(--color-primary-strong);
   color: var(--color-on-primary);
@@ -916,10 +885,8 @@ a.cite:hover {
 .followups-title {
   margin: 0 0 10px;
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--color-muted-foreground);
 }
 .steps {
@@ -977,9 +944,7 @@ a.cite:hover {
 .statement-kind {
   font-family: var(--font-ui);
   font-weight: 700;
-  font-size: 0.82em;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 0.86em;
   color: var(--accent);
 }
 .statement-title {
@@ -2056,12 +2021,12 @@ body {
 .chip-button,
 .toggle,
 .dropzone,
-.starter-card {
+.starters {
   backdrop-filter: blur(22px) saturate(1.7);
   -webkit-backdrop-filter: blur(22px) saturate(1.7);
 }
 .topbar {
-  background: var(--glass);
+  background: color-mix(in srgb, var(--color-card) 86%, transparent);
   border-bottom: 1px solid var(--glass-edge);
   box-shadow: var(--glass-shine);
 }
@@ -2082,12 +2047,6 @@ body {
 }
 .composer-dock {
   background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--color-background) 70%, transparent) 40%);
-}
-.starter-card {
-  background: var(--glass);
-  border: 1px solid var(--glass-edge);
-  border-radius: 22px;
-  box-shadow: var(--glass-shine);
 }
 .dropzone {
   background: color-mix(in srgb, var(--color-primary-wash) 45%, transparent);
@@ -2170,7 +2129,7 @@ body {
   letter-spacing: -0.005em;
 }
 .empty-title {
-  font-size: clamp(2.6rem, 1.6rem + 3.6vw, 4.4rem);
+  font-size: clamp(2.6rem, 1.6rem + 3vw, 3.9rem);
   line-height: 1;
   max-width: 16ch;
 }
@@ -2184,6 +2143,7 @@ body {
 }
 .empty-lede {
   margin-top: 18px;
+  text-wrap: balance;
 }
 
 /* Respect "reduce transparency" and "reduce motion" */
@@ -2191,7 +2151,7 @@ body {
   .topbar,
   .nb-panel,
   .composer,
-  .starter-card,
+  .starters,
   .segmented,
   .chip,
   .dropzone {
@@ -2219,7 +2179,11 @@ body {
   max-width: var(--chat-width);
   margin: 0 auto;
   padding: var(--space-lg) clamp(12px, 3vw, 24px) 0;
-  scroll-margin-top: calc(var(--topbar) + 12px);
+  scroll-margin-top: calc(var(--topbar) + 4px);
+}
+/* Room for the newest question to sit at the top while its reply fills in. */
+.thread > .answer:last-of-type {
+  min-height: calc(100dvh - var(--topbar) - 200px);
 }
 :root {
   --chat-width: 860px;
@@ -2326,7 +2290,8 @@ body {
   color: var(--accent);
   border-color: color-mix(in srgb, var(--color-primary) 40%, var(--glass-edge));
 }
-.sources-summary svg {
+.sources-summary svg,
+.sources-summary > :not(.sources-peek) {
   flex: none;
 }
 .sources-peek {
@@ -2476,21 +2441,6 @@ body {
   align-items: center;
   gap: 5px;
 }
-.starter-study {
-  margin-top: 12px;
-}
-.starter-study .starter-area {
-  color: var(--accent);
-}
-.starter-study .starter {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.starter-study .starter svg {
-  flex: none;
-  color: var(--accent);
-}
 
 .ask[data-mode] {
   flex-direction: column;
@@ -2503,43 +2453,26 @@ body {
   gap: 5px;
   margin: 0;
   font-family: var(--font-ui);
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--accent);
 }
 
 .quiz,
 .deck {
-  margin: 20px 0;
-  padding: 18px 20px 20px;
-  border: 1px solid var(--color-hairline);
-  border-radius: 20px;
-  background: var(--color-card);
+  margin: 6px 0 24px;
+  border-radius: 12px;
   font-family: var(--font-ui);
 }
 .deck:focus-visible {
   outline: 2px solid var(--color-ring);
-  outline-offset: 2px;
+  outline-offset: 8px;
 }
 .study-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px 12px;
-}
-.study-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 650;
-  align-self: center;
 }
 .study-title {
   margin: 0;
@@ -2554,7 +2487,8 @@ body {
 }
 .study-count {
   margin-left: auto;
-  font-size: 13px;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums lining-nums;
   color: var(--color-muted-foreground);
 }
 .study-progress {
@@ -2583,7 +2517,7 @@ body {
 }
 .quiz-items > li {
   counter-increment: quiz;
-  padding: 18px 0 4px;
+  padding: 20px 0;
   border-bottom: 1px solid var(--color-hairline);
 }
 .quiz-items > li:last-child {
@@ -2599,7 +2533,7 @@ body {
   content: counter(quiz) '. ';
   float: left;
   margin-right: 6px;
-  font-family: var(--font-ui);
+  font-variant-numeric: lining-nums;
   font-weight: 650;
   color: var(--accent);
 }
@@ -2663,27 +2597,43 @@ body {
   border-color: var(--danger);
   background: color-mix(in srgb, var(--danger) 9%, var(--color-card));
 }
+.quiz-choice[data-verdict='other'] {
+  border-color: var(--color-hairline);
+  color: var(--color-muted-foreground);
+}
+.quiz-choice[data-verdict='other'] .katex {
+  color: inherit;
+}
 .quiz-choice[data-verdict='picked'] .quiz-letter {
   background: var(--danger);
   color: #fff;
 }
-.quiz-choice[data-verdict='other'] {
-  opacity: 0.62;
+.quiz-unfold {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: unfold 260ms var(--ease) both;
 }
 .quiz-feedback {
-  margin: 12px 0 8px;
-  padding: 12px 14px;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 14px;
   border-radius: 14px;
   background: var(--color-background);
-  animation: settle var(--base) var(--ease) both;
+}
+.quiz-feedback::before,
+.quiz-feedback::after {
+  content: '';
+  display: block;
+  height: 12px;
 }
 .quiz-verdict {
   margin: 0 0 4px;
+  font-size: 15.5px;
   font-weight: 650;
   color: var(--accent);
 }
 .quiz-item[data-state='wrong'] .quiz-verdict {
-  color: var(--danger);
+  color: color-mix(in srgb, var(--danger) 80%, var(--ink)); /* 5.4:1 in light */
 }
 .quiz-why {
   font-family: var(--serif);
@@ -2702,6 +2652,15 @@ body {
   gap: 6px 12px;
   margin-top: 8px;
 }
+.study-source .cite {
+  margin: 0;
+  font-size: 11px;
+  vertical-align: 0;
+}
+.deck-controls .btn,
+.study-actions .btn {
+  font-size: 15px;
+}
 .study-source {
   display: inline-flex;
   align-items: center;
@@ -2710,13 +2669,6 @@ body {
   color: var(--color-muted-foreground);
 }
 
-.study-summary {
-  margin-top: 16px;
-  padding: 16px;
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--color-primary-wash) 55%, transparent);
-  animation: settle var(--base) var(--ease) both;
-}
 .study-score {
   margin: 0 0 10px;
   font-size: 16px;
@@ -2734,52 +2686,6 @@ body {
   gap: 8px 16px;
 }
 
-.deck-stage {
-  margin-top: 14px;
-}
-.flashcard {
-  display: grid;
-  gap: 0;
-  min-height: 180px;
-  border: 1px solid var(--color-hairline-strong);
-  border-radius: 18px;
-  background: var(--color-background);
-  cursor: pointer;
-  overflow: hidden;
-  transition: border-color var(--fast) var(--ease);
-}
-.flashcard:hover {
-  border-color: var(--color-primary);
-}
-.flashcard-face {
-  padding: 18px 20px;
-}
-.flashcard-front {
-  display: grid;
-  align-content: center;
-  min-height: 140px;
-}
-.flashcard[data-flipped] .flashcard-front {
-  min-height: 0;
-  padding-bottom: 12px;
-  border-bottom: 1px dashed var(--color-hairline-strong);
-}
-.flashcard-back {
-  background: var(--color-card);
-  animation: settle var(--base) var(--ease) both;
-}
-.flashcard-side {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 11.5px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--color-muted-foreground);
-}
-.flashcard-back .flashcard-side {
-  color: var(--accent);
-}
 .flashcard-text {
   font-family: var(--serif);
   font-size: 19px;
@@ -2821,11 +2727,6 @@ body {
 }
 
 @media (max-width: 520px) {
-  .quiz,
-  .deck {
-    padding: 14px 14px 16px;
-    border-radius: 16px;
-  }
   .flashcard-text {
     font-size: 17.5px;
   }
@@ -2838,11 +2739,343 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .quiz-feedback,
-  .study-summary,
-  .flashcard-back,
+  .deck-card,
+  .flashcard-face,
   .study-progress > span {
     animation: none;
     transition: none;
+  }
+}
+
+/* ---------- Empty notebook ---------- */
+
+.empty-hero {
+  display: grid;
+  align-items: center;
+  gap: var(--space-xl);
+}
+.empty-actions .text-button {
+  min-height: 44px;
+}
+.halving {
+  display: none;
+}
+@container (min-width: 660px) {
+  .empty-hero {
+    grid-template-columns: minmax(0, 1fr) 256px;
+  }
+  .halving {
+    display: grid;
+    gap: 10px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    cursor: pointer;
+  }
+}
+.halving svg {
+  display: block;
+  width: 100%;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-primary) 45%, transparent);
+}
+.halving:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 6px;
+  border-radius: 10px;
+}
+.halving-caption {
+  font-size: 14px;
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--fast) var(--ease);
+}
+.halving:hover .halving-caption {
+  text-decoration-color: currentColor;
+}
+/* Each piece wipes in from the edge it shares with the one before; then the
+   seams fade and the pieces read as one solid square. */
+.halving-piece {
+  fill: var(--color-primary);
+  stroke: var(--color-card);
+  stroke-width: 1.5;
+  stroke-opacity: 0.35;
+  transform-box: fill-box;
+  transform-origin: left top;
+  animation:
+    halve-down 420ms var(--ease) calc(200ms + var(--i) * 170ms) both,
+    seam 700ms var(--ease) 2100ms both;
+}
+.halving-piece[data-across] {
+  animation-name: halve-across, seam;
+}
+.halving-label {
+  fill: var(--color-on-primary);
+  stroke: var(--color-on-primary);
+  font-family: var(--serif);
+  font-size: 34px;
+  font-variant-numeric: lining-nums;
+  text-anchor: middle;
+  animation: appear 260ms var(--ease) calc(420ms + var(--i) * 170ms) both;
+}
+.halving-label text {
+  stroke: none;
+}
+.halving-label line {
+  stroke-width: 2;
+}
+@keyframes halve-across {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes halve-down {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes seam {
+  from {
+    stroke-opacity: 1;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+.starters {
+  margin-top: var(--space-xl);
+  padding: 16px 12px 10px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 22px;
+  background: var(--glass);
+  box-shadow: var(--glass-shine);
+}
+.starters-title {
+  margin: 0 8px 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-muted-foreground);
+}
+.starter-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 0 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.starters[data-switched] .starter-list {
+  animation: appear var(--base) var(--ease);
+}
+
+/* ---------- Study motion ---------- */
+
+@keyframes unfold {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+@keyframes stamp {
+  from {
+    transform: scale(0.4);
+  }
+  60% {
+    transform: scale(1.15);
+  }
+}
+@keyframes refuse {
+  25% {
+    transform: translateX(-4px);
+  }
+  50% {
+    transform: translateX(3px);
+  }
+  75% {
+    transform: translateX(-2px);
+  }
+}
+@keyframes deal {
+  from {
+    transform: translateY(8px) scale(0.97);
+  }
+}
+@keyframes tally {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+.quiz-unfold > .quiz-feedback {
+  margin-top: 12px;
+}
+.quiz-choice[data-verdict='answer'] .quiz-letter {
+  animation: stamp 280ms var(--ease);
+}
+.quiz-choice[data-verdict='picked'] {
+  animation: refuse 260ms ease-in-out;
+}
+
+.study-summary {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--color-primary-wash) 55%, transparent);
+  animation: settle var(--base) var(--ease) both;
+}
+.study-summary .study-score {
+  margin: 0;
+}
+.study-summary .study-actions {
+  grid-column: 1 / -1;
+}
+.tally {
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border: 1.5px solid var(--color-primary);
+  border-radius: 6px;
+}
+.tally > span {
+  display: block;
+  height: calc(var(--ratio) * 100%);
+  margin-top: calc((1 - var(--ratio)) * 41px);
+  background: var(--color-primary);
+  transform-origin: bottom;
+  animation: tally 600ms var(--ease) 160ms both;
+}
+
+/* The deck: a card on top of up to two more, so the pile thins as you learn. */
+.deck-stage {
+  position: relative;
+  margin: 18px 0 22px;
+  perspective: 1400px;
+}
+.deck-stage::before,
+.deck-stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--color-hairline-strong);
+  border-radius: 16px;
+  background: var(--color-card);
+  transition: transform var(--base) var(--ease), opacity var(--base) var(--ease);
+}
+.deck-stage::before {
+  transform: translateY(12px) scaleX(0.95);
+}
+.deck-stage::after {
+  transform: translateY(6px) scaleX(0.975);
+}
+.deck-stage[data-under='1']::before,
+.deck-stage[data-under='0']::before,
+.deck-stage[data-under='0']::after {
+  opacity: 0;
+  transform: none;
+}
+.deck-card {
+  position: relative;
+  z-index: 1;
+  transform-style: preserve-3d;
+  animation: deal var(--base) var(--ease);
+}
+.flashcard {
+  display: grid;
+  min-height: 210px;
+  transform-style: preserve-3d;
+  cursor: pointer;
+}
+.flashcard-face {
+  grid-area: 1 / 1;
+  display: grid;
+  align-content: center;
+  min-width: 0;
+  padding: 22px 26px;
+  border: 1px solid var(--color-hairline-strong);
+  border-radius: 16px;
+  background: var(--color-card);
+  box-shadow: var(--shadow-md);
+  backface-visibility: hidden;
+  transition: transform 460ms cubic-bezier(0.45, 0.05, 0.25, 1), border-color var(--fast) var(--ease);
+}
+.flashcard:hover .flashcard-face {
+  border-color: var(--color-primary);
+}
+.flashcard-front {
+  text-align: center;
+}
+.flashcard-back {
+  grid-template-rows: auto 1fr auto;
+  align-content: stretch;
+  gap: 12px;
+  transform: rotateX(-180deg);
+}
+.flashcard[data-flipped] .flashcard-front {
+  transform: rotateX(180deg);
+}
+.flashcard[data-flipped] .flashcard-back {
+  transform: none;
+}
+.flashcard-asked {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--color-hairline);
+  font-family: var(--serif);
+  font-size: 15.5px;
+  line-height: 1.45;
+  color: var(--color-muted-foreground);
+}
+.flashcard-asked p {
+  margin: 0;
+}
+.flashcard-asked .katex {
+  color: inherit;
+}
+.flashcard-front .flashcard-text {
+  font-size: 22px;
+  text-wrap: balance;
+}
+.flashcard-back .quiz-meta {
+  align-self: end;
+}
+
+@media (max-width: 640px) {
+  /* The sheet takes the full width; the bubble already tells the two sides apart. */
+  .reply {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .reply-avatar {
+    display: none;
+  }
+  .flashcard-face {
+    padding: 18px;
+  }
+  .flashcard-front .flashcard-text {
+    font-size: 19px;
+  }
+  .mode-switch span svg {
+    display: none;
+  }
+  /* While reading, the composer folds to one line. */
+  .thread[data-started] .composer:not(:focus-within) .chips {
+    display: none;
+  }
+  .thread[data-started] .composer:not(:focus-within) textarea:placeholder-shown {
+    height: 36px;
+    min-height: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .thread > .answer:last-of-type {
+    min-height: calc(100dvh - var(--topbar) - 130px);
   }
 }

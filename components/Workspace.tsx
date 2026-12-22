@@ -13,6 +13,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import {mathCatalog} from './catalog';
+import {HalvingSquare} from './HalvingSquare';
 import {AlertCircle, ArrowUp, BookOpen, FileText, Film, ImageIcon, Layers, ListChecks, PanelLeft, Paperclip, RotateCcw, Upload, X} from './icons';
 import {loadSources, putSource, readPref, removeSource, shrinkImage, writePref, type NotebookSource} from './source-store';
 import {SourcesPanel, type OcrProgress, type PendingUpload} from './SourcesPanel';
@@ -31,35 +32,56 @@ interface Entry {
 
 const MODES: {id: Mode; label: string; placeholder: string}[] = [
   {id: 'answer', label: 'Ask', placeholder: 'Ask a question'},
-  {id: 'quiz', label: 'Quiz', placeholder: 'Quiz me on a topic, e.g. convergence tests (or "anything")'},
-  {id: 'flashcards', label: 'Flashcards', placeholder: 'Flashcards on a topic, e.g. eigenvalues (or "anything")'},
+  {id: 'quiz', label: 'Quiz', placeholder: 'A topic to be quizzed on, or "anything"'},
+  {id: 'flashcards', label: 'Flashcards', placeholder: 'A topic for flashcards, or "anything"'},
 ];
 
-const STUDY_STARTERS: {mode: Exclude<Mode, 'answer'>; topic: string; label: string}[] = [
-  {mode: 'quiz', topic: 'convergence tests for series', label: 'Quiz: convergence tests for series'},
-  {mode: 'quiz', topic: 'Markov chains', label: 'Quiz: Markov chains'},
-  {mode: 'flashcards', topic: 'eigenvalues and diagonalization', label: 'Flashcards: eigenvalues'},
-  {mode: 'flashcards', topic: 'vector calculus theorems', label: 'Flashcards: Green, Stokes and Gauss'},
-  {mode: 'quiz', topic: 'anything', label: 'Quiz: a mix of everything'},
-];
+type StarterSet = Mode | 'animate';
 
-interface Starter {
-  area: string;
-  questions: string[];
-}
-
-const STARTERS: Starter[] = [
-  {area: 'Series', questions: ['Why does the geometric series converge only when |r| < 1?', 'Why does the harmonic series diverge if its terms go to zero?']},
-  {area: 'Linear algebra', questions: ['When can a matrix be diagonalized?', 'How do the normal equations give a least-squares fit?']},
-  {area: 'Probability', questions: ['Walk me through the false-positive example with Bayes’ theorem.', 'What does the central limit theorem actually claim?']},
-  {area: 'Number theory', questions: ['Solve x ≡ 2 (mod 3), x ≡ 3 (mod 5), x ≡ 2 (mod 7).', 'Why are there infinitely many primes?']},
-];
-
-const ANIMATED_STARTERS = [
-  'Animate how Riemann sums approach the integral',
-  'Show how the unit circle traces out sine and cosine',
-  'Visualize a 2×2 matrix acting on the plane and its eigenvectors',
-];
+/** Shown on the empty notebook, for whatever the composer is set to. `ask` is what is sent when it differs from the label. */
+const STARTERS: Record<StarterSet, {title: string; items: {label: string; ask?: string}[]}> = {
+  answer: {
+    title: 'Questions to start with',
+    items: [
+      {label: 'Why does the harmonic series diverge if its terms go to zero?'},
+      {label: 'When can a matrix be diagonalized?'},
+      {label: 'Walk me through the false-positive example with Bayes’ theorem.'},
+      {label: 'Solve x ≡ 2 (mod 3), x ≡ 3 (mod 5), x ≡ 2 (mod 7).'},
+      {label: 'What does the central limit theorem actually claim?'},
+      {label: 'Why are there infinitely many primes?'},
+    ],
+  },
+  quiz: {
+    title: 'Take a quiz on',
+    items: [
+      {label: 'Convergence tests for series'},
+      {label: 'Markov chains'},
+      {label: 'Eigenvalues and diagonalization'},
+      {label: 'Metric spaces'},
+      {label: 'Number theory'},
+      {label: 'A mix of everything', ask: 'anything'},
+    ],
+  },
+  flashcards: {
+    title: 'Make flashcards on',
+    items: [
+      {label: 'Green, Stokes and Gauss', ask: 'Vector calculus theorems'},
+      {label: 'Eigenvalues and diagonalization'},
+      {label: 'Trigonometric identities'},
+      {label: 'Probability inequalities'},
+      {label: 'Information theory'},
+      {label: 'A mix of everything', ask: 'anything'},
+    ],
+  },
+  animate: {
+    title: 'Animate with Manim',
+    items: [
+      {label: 'Animate how Riemann sums approach the integral'},
+      {label: 'Show how the unit circle traces out sine and cosine'},
+      {label: 'Visualize a 2×2 matrix acting on the plane and its eigenvectors'},
+    ],
+  },
+};
 
 const ACCEPT = '.pdf,.doc,.docx,.txt,.md,.tex,image/png,image/jpeg,image/webp,image/gif';
 const MAX_SOURCES = 12;
@@ -111,7 +133,8 @@ export function Workspace({
   const askRef = useRef<(q: string, opts?: {animate?: boolean; mode?: Mode}) => void>(() => {});
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const endRef = useRef<HTMLDivElement>(null);
+  /** Starters animate when the mode changes, not on page load. */
+  const switched = useRef(false);
 
   const [processor] = useState(
     () =>
@@ -285,7 +308,13 @@ export function Workspace({
       setEntries((list) => [...list, {surfaceId, question, state: 'streaming', animate: wantAnimation, mode: entryMode}]);
       setDraft('');
       setAnimate(false);
-      requestAnimationFrame(() => endRef.current?.scrollIntoView({behavior: 'smooth', block: 'end'}));
+      // On touch screens this closes the keyboard and folds the composer.
+      if (window.matchMedia('(pointer: coarse)').matches) inputRef.current?.blur();
+      // Start reading at the question: the reply fills in below it.
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      requestAnimationFrame(() =>
+        document.getElementById(surfaceId)?.scrollIntoView({behavior: reduced ? 'auto' : 'smooth', block: 'start'}),
+      );
 
       try {
         const res = await fetch('/api/ask', {
@@ -383,6 +412,12 @@ export function Workspace({
     target?.closest('details')?.setAttribute('open', '');
   };
 
+  const switchMode = (next: Mode) => {
+    switched.current = true;
+    setMode(next);
+  };
+  const starterSet: StarterSet = mode === 'answer' && animate ? 'animate' : mode;
+
   const pickFiles = () => fileRef.current?.click();
   const busy = entries.some((e) => e.state === 'streaming');
   const enabledSources = sources.filter((s) => s.enabled);
@@ -437,7 +472,7 @@ export function Workspace({
         noModel={configured.length === 0}
       />
 
-      <main className="thread" id={active ? 'main' : undefined} onClick={openCitation}>
+      <main className="thread" data-started={entries.length > 0 || undefined} id={active ? 'main' : undefined} onClick={openCitation}>
         <div className="thread-bar only-mobile">
           <button type="button" className="chip-button" onClick={() => setPanelOpen(true)} aria-expanded={panelOpen}>
             <PanelLeft size={16} /> Sources <span className="count">{chips.length}</span>
@@ -446,57 +481,48 @@ export function Workspace({
 
         {entries.length === 0 ? (
           <section className="empty" aria-labelledby="empty-title">
-            <h1 id="empty-title" className="empty-title">
-              Ask your notes, papers and photos of problems.
-            </h1>
-            <p className="empty-lede">
-              Cited, typeset answers from your files and {library.passages} passages of math notes
-              {animation.available ? ', with narrated Manim animations' : ''}.
-            </p>
-            <div className="empty-actions">
-              <button type="button" className="btn btn-outline" onClick={pickFiles}>
-                <Upload size={18} /> Upload files
-              </button>
-            </div>
-
-            <div className="starter-grid">
-              {STARTERS.map((s) => (
-                <div key={s.area} className="starter-card">
-                  <p className="starter-area">{s.area}</p>
-                  {s.questions.map((q) => (
-                    <button key={q} type="button" className="starter" onClick={() => void ask(q)}>
-                      {q}
-                    </button>
-                  ))}
+            <div className="empty-hero">
+              <div>
+                <h1 id="empty-title" className="empty-title">
+                  Ask your notes, papers and photos of problems.
+                </h1>
+                <p className="empty-lede">
+                  Cited, typeset answers from your files and {library.passages} passages of math notes
+                  {animation.available ? ', with narrated Manim animations' : ''}.
+                </p>
+                <div className="empty-actions">
+                  <button type="button" className="btn btn-outline" onClick={pickFiles}>
+                    <Upload size={18} /> Upload files
+                  </button>
+                  <button type="button" className="text-button" onClick={() => switchMode('quiz')}>
+                    <ListChecks size={16} /> Take a quiz
+                  </button>
+                  <button type="button" className="text-button" onClick={() => switchMode('flashcards')}>
+                    <Layers size={16} /> Make flashcards
+                  </button>
                 </div>
-              ))}
+              </div>
+              <HalvingSquare onAsk={() => void ask('Why does 1/2 + 1/4 + 1/8 + ... add up to exactly 1?', {mode: 'answer'})} />
             </div>
 
-            <div className="starter-card starter-study">
-              <p className="starter-area">
-                <ListChecks size={16} /> Study: quizzes and flashcards
-              </p>
-              <div className="starter-row">
-                {STUDY_STARTERS.map((s) => (
-                  <button key={s.label} type="button" className="starter" onClick={() => void ask(s.topic, {mode: s.mode})}>
-                    {s.mode === 'quiz' ? <ListChecks size={15} /> : <Layers size={15} />} {s.label}
-                  </button>
+            <section key={starterSet} className="starters" data-switched={switched.current || undefined} aria-labelledby="starters-title">
+              <h2 id="starters-title" className="starters-title">
+                {STARTERS[starterSet].title}
+              </h2>
+              <ul className="starter-list">
+                {STARTERS[starterSet].items.map((s) => (
+                  <li key={s.label}>
+                    <button
+                      type="button"
+                      className="starter"
+                      onClick={() => void ask(s.ask ?? s.label, starterSet === 'animate' ? {animate: true} : {mode: starterSet})}
+                    >
+                      {s.label}
+                    </button>
+                  </li>
                 ))}
-              </div>
-            </div>
-
-            <div className="starter-card starter-animate">
-              <p className="starter-area">
-                <Film size={16} /> Animated with Manim
-              </p>
-              <div className="starter-row">
-                {ANIMATED_STARTERS.map((q) => (
-                  <button key={q} type="button" className="starter" onClick={() => void ask(q, {animate: true})}>
-                    {q}
-                  </button>
-                ))}
-              </div>
-            </div>
+              </ul>
+            </section>
           </section>
         ) : (
           entries.map((e) => {
@@ -523,8 +549,6 @@ export function Workspace({
             );
           })
         )}
-        <div ref={endRef} />
-
         <div className="composer-dock">
           <form className="composer" onSubmit={onSubmit}>
             {chips.length > 0 ? (
@@ -575,7 +599,7 @@ export function Workspace({
                   <legend className="visually-hidden">Mode</legend>
                   {MODES.map((m) => (
                     <label key={m.id}>
-                      <input type="radio" name="mode" value={m.id} checked={mode === m.id} onChange={() => setMode(m.id)} />
+                      <input type="radio" name="mode" value={m.id} checked={mode === m.id} onChange={() => switchMode(m.id)} />
                       <span>
                         {m.id === 'quiz' ? <ListChecks size={14} /> : m.id === 'flashcards' ? <Layers size={14} /> : null}
                         {m.label}
@@ -588,7 +612,10 @@ export function Workspace({
                   className="toggle"
                   hidden={mode !== 'answer'}
                   aria-pressed={animate}
-                  onClick={() => setAnimate((v) => !v)}
+                  onClick={() => {
+                    switched.current = true;
+                    setAnimate((v) => !v);
+                  }}
                   title="Ask for a Manim animation with the answer"
                   aria-label="Animate the answer with Manim"
                 >

@@ -1,7 +1,7 @@
 'use client';
 
 import type {NotebookSource} from './source-store';
-import {AlertCircle, BookOpen, FileText, ImageIcon, MessageSquare, Spinner, Upload, X} from './icons';
+import {AlertCircle, BookOpen, FileText, ImageIcon, Layers, ListChecks, MessageSquare, Spinner, Upload, X} from './icons';
 
 export interface PendingUpload {
   key: string;
@@ -18,6 +18,7 @@ export interface OcrProgress {
 
 export interface SessionEntry {
   surfaceId: string;
+  mode?: 'answer' | 'quiz' | 'flashcards';
   question: string;
   state: 'streaming' | 'done' | 'error';
 }
@@ -221,10 +222,15 @@ export function SourcesPanel({
               <MessageSquare size={16} /> This session
             </h2>
             <ol className="session-list">
-              {entries.map((e, i) => (
+              {entries.map((e) => (
                 <li key={e.surfaceId} data-state={e.state}>
                   <a href={`#${e.surfaceId}`} onClick={onClose}>
-                    <span className="session-n">{String(i + 1).padStart(2, '0')}</span>
+                    <span className="session-n">
+                      {e.mode === 'quiz' ? <ListChecks size={15} /> : e.mode === 'flashcards' ? <Layers size={15} /> : <MessageSquare size={15} />}
+                      {e.mode === 'quiz' || e.mode === 'flashcards' ? (
+                        <span className="visually-hidden">{e.mode === 'quiz' ? 'Quiz: ' : 'Flashcards: '}</span>
+                      ) : null}
+                    </span>
                     <span className="session-q">{e.question}</span>
                   </a>
                 </li>

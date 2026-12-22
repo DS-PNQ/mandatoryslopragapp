@@ -2,7 +2,7 @@
 
 import {createComponentImplementation, useA2uiSurface} from '@a2ui/react';
 import {Catalog} from '@a2ui/web_core';
-import {useCallback, useEffect, useMemo, useReducer, useState, type KeyboardEvent} from 'react';
+import {useCallback, useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent} from 'react';
 import {
   AnimationApi,
   CaveatApi,
@@ -294,6 +294,15 @@ function scoreLine(right: number, total: number): string {
   return 'Worth another pass. Read the explanations, then try again.';
 }
 
+/** The end-of-proof square, filled to the score. */
+function Tally({ratio}: {ratio: number}) {
+  return (
+    <span className="tally" aria-hidden="true">
+      <span style={{'--ratio': ratio} as React.CSSProperties} />
+    </span>
+  );
+}
+
 const Quiz = createComponentImplementation(QuizApi, ({props, buildChild}) => {
   const [state, setState] = useDataPath<QuizState>(QUIZ_PATH);
   const items = ids(props.items);
@@ -314,12 +323,9 @@ const Quiz = createComponentImplementation(QuizApi, ({props, buildChild}) => {
   return (
     <section className="quiz" aria-label={props.title ?? 'Quiz'}>
       <header className="study-head">
-        <span className="study-badge">
-          <ListChecks size={14} /> Quiz
-        </span>
         {props.title ? <h3 className="study-title">{props.title.replace(/^Quiz:\s*/, '')}</h3> : null}
-        <span className="study-count num" aria-live="polite">
-          {answered}/{total} answered{answered ? `, ${right} right` : ''}
+        <span className="study-count" aria-live="polite">
+          {answered} of {total} answered{answered ? `, ${right} right` : ''}
         </span>
       </header>
       <div
@@ -340,6 +346,7 @@ const Quiz = createComponentImplementation(QuizApi, ({props, buildChild}) => {
       </ol>
       {done ? (
         <div className="study-summary" role="status">
+          <Tally ratio={total ? right / total : 0} />
           <p className="study-score">
             <span className="num">
               {right} of {total}
@@ -403,16 +410,18 @@ const QuizItem = createComponentImplementation(QuizItemApi, ({props}) => {
         })}
       </div>
       {locked ? (
-        <div className="quiz-feedback" role="status">
-          <p className="quiz-verdict">{correct ? 'Right.' : `Not quite: the answer is ${String.fromCharCode(65 + answer)}.`}</p>
-          <MathMarkdown className="quiz-why" source={props.explanation ?? ''} />
-          <div className="quiz-meta">
-            <SourceTag source={props.source} cite={props.cite} />
-            {props.action ? (
-              <button type="button" className="text-button" onClick={() => props.action?.()}>
-                <MessageSquare size={15} /> Explain this
-              </button>
-            ) : null}
+        <div className="quiz-unfold" role="status">
+          <div className="quiz-feedback">
+            <p className="quiz-verdict">{correct ? 'Right.' : `Not quite: the answer is ${String.fromCharCode(65 + answer)}.`}</p>
+            <MathMarkdown className="quiz-why" source={props.explanation ?? ''} />
+            <div className="quiz-meta">
+              <SourceTag source={props.source} cite={props.cite} />
+              {props.action ? (
+                <button type="button" className="text-button" onClick={() => props.action?.()}>
+                  <MessageSquare size={15} /> Explain this
+                </button>
+              ) : null}
+            </div>
           </div>
         </div>
       ) : null}
@@ -420,27 +429,46 @@ const QuizItem = createComponentImplementation(QuizItemApi, ({props}) => {
   );
 });
 
+/** How a graded card leaves: known cards go off to the right, the rest back under the deck. */
+const LEAVE = {
+  known: [{transform: 'none', opacity: 1}, {transform: 'translateX(32%) rotate(4deg)', opacity: 0}],
+  again: [{transform: 'none', opacity: 1}, {transform: 'translateY(18px) scale(0.92)', opacity: 0}],
+};
+const LEAVE_MS = 180;
+
 const Flashcards = createComponentImplementation(FlashcardsApi, ({props, buildChild}) => {
   const [deck, setDeck] = useDataPath<DeckState>(DECK_PATH);
   const cards = ids(props.cards);
+  const stage = useRef<HTMLDivElement>(null);
+  const leaving = useRef(false);
   if (!deck) return null;
   const {order, pos, flipped, known, total} = deck;
   const finished = pos >= order.length;
   const current = finished ? null : cards[order[pos]];
   const left = order.length - pos;
 
-  const flip = () => setDeck({...deck, flipped: !flipped});
+  const flip = () => {
+    if (!leaving.current) setDeck({...deck, flipped: !flipped});
+  };
   const grade = (gotIt: boolean) => {
-    if (finished) return;
+    if (finished || leaving.current) return;
     const card = order[pos];
-    setDeck({
-      ...deck,
-      order: gotIt ? order : [...order, card],
-      pos: pos + 1,
-      flipped: false,
-      known: gotIt ? [...known, card] : known,
-      reviews: deck.reviews + 1,
-    });
+    const next = () => {
+      leaving.current = false;
+      setDeck({
+        ...deck,
+        order: gotIt ? order : [...order, card],
+        pos: pos + 1,
+        flipped: false,
+        known: gotIt ? [...known, card] : known,
+        reviews: deck.reviews + 1,
+      });
+    };
+    if (!stage.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return next();
+    leaving.current = true;
+    stage.current.animate(LEAVE[gotIt ? 'known' : 'again'], {duration: LEAVE_MS, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards'});
+    // A timer, not the animation's promise: that one stalls in a hidden tab.
+    setTimeout(next, LEAVE_MS);
   };
   const restart = (shuffled: boolean) => {
     const base = cards.map((_, i) => i);
@@ -448,6 +476,7 @@ const Flashcards = createComponentImplementation(FlashcardsApi, ({props, buildCh
     setDeck({...deck, order: next, pos: 0, flipped: false, known: [], reviews: 0});
   };
   const shuffleRest = () => {
+    if (leaving.current) return;
     const rest = order.slice(pos).sort(() => Math.random() - 0.5);
     setDeck({...deck, order: [...order.slice(0, pos), ...rest], flipped: false});
   };
@@ -463,12 +492,9 @@ const Flashcards = createComponentImplementation(FlashcardsApi, ({props, buildCh
   return (
     <section className="deck" aria-label={props.title ?? 'Flashcards'} tabIndex={0} onKeyDown={onKey}>
       <header className="study-head">
-        <span className="study-badge">
-          <Layers size={14} /> Flashcards
-        </span>
         {props.title ? <h3 className="study-title">{props.title.replace(/^Flashcards:\s*/, '')}</h3> : null}
-        <span className="study-count num" aria-live="polite">
-          {known.length}/{total} known
+        <span className="study-count" aria-live="polite">
+          {known.length} of {total} known
         </span>
       </header>
       <div className="study-progress" role="progressbar" aria-label="Cards known" aria-valuemin={0} aria-valuemax={total} aria-valuenow={known.length}>
@@ -476,8 +502,10 @@ const Flashcards = createComponentImplementation(FlashcardsApi, ({props, buildCh
       </div>
       {current ? (
         <>
-          <div className="deck-stage" data-flipped={flipped || undefined}>
-            {buildChild(current)}
+          <div className="deck-stage" data-under={Math.min(left - 1, 2)}>
+            <div key={`${deck.reviews}-${order[pos]}`} ref={stage} className="deck-card">
+              {buildChild(current)}
+            </div>
           </div>
           <div className="deck-controls">
             {flipped ? (
@@ -504,6 +532,7 @@ const Flashcards = createComponentImplementation(FlashcardsApi, ({props, buildCh
         </>
       ) : (
         <div className="study-summary" role="status">
+          <Tally ratio={1} />
           <p className="study-score">
             <span className="num">{total} of {total}</span> cards known
             {deck.reviews > total ? `, in ${deck.reviews} reviews.` : ' on the first pass.'}
@@ -527,28 +556,30 @@ const Flashcard = createComponentImplementation(FlashcardApi, ({props}) => {
   const flipped = Boolean(deck?.flipped);
   const onClick = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest('a, button') || !deck) return;
+    // Selecting text on the card is not a flip.
+    if (window.getSelection()?.toString()) return;
     setDeck({...deck, flipped: !flipped});
   };
   return (
     <div className="flashcard" data-flipped={flipped || undefined} onClick={onClick}>
-      <div className="flashcard-face flashcard-front">
-        <span className="flashcard-side">Question</span>
+      <div className="flashcard-face flashcard-front" inert={flipped}>
         <MathMarkdown className="flashcard-text" source={props.front ?? ''} />
       </div>
-      {flipped ? (
-        <div className="flashcard-face flashcard-back" aria-live="polite">
-          <span className="flashcard-side">Answer</span>
-          <MathMarkdown className="flashcard-text" source={props.back ?? ''} />
-          <div className="quiz-meta">
-            <SourceTag source={props.source} cite={props.cite} />
-            {props.action ? (
-              <button type="button" className="text-button" onClick={() => props.action?.()}>
-                <MessageSquare size={15} /> Explain this
-              </button>
-            ) : null}
-          </div>
+      <div className="flashcard-face flashcard-back" inert={!flipped}>
+        <MathMarkdown className="flashcard-asked" source={props.front ?? ''} />
+        <MathMarkdown className="flashcard-text" source={props.back ?? ''} />
+        <div className="quiz-meta">
+          <SourceTag source={props.source} cite={props.cite} />
+          {props.action ? (
+            <button type="button" className="text-button" onClick={() => props.action?.()}>
+              <MessageSquare size={15} /> Explain this
+            </button>
+          ) : null}
         </div>
-      ) : null}
+      </div>
+      <span className="visually-hidden" role="status">
+        {flipped ? 'Answer shown' : ''}
+      </span>
     </div>
   );
 });

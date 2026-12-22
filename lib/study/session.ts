@@ -365,7 +365,7 @@ export async function study(input: StudyInput, send: (e: StreamEvent) => void, s
     {label: other === 'quiz' ? `Quiz me on ${mixed ? 'a mix' : topic}` : `Flashcards on ${mixed ? 'a mix' : topic}`, name: 'study', context: {mode: other, topic}},
     {label: mode === 'quiz' ? 'Another quiz' : 'A new deck', name: 'study', context: {mode, topic}},
     ...(firstLibrary
-      ? [{label: `Explain ${firstLibrary.heading.charAt(0).toLowerCase()}${firstLibrary.heading.slice(1)}`, name: 'ask' as const, context: {question: `Explain ${firstLibrary.heading} (${firstLibrary.note})`}}]
+      ? [{label: `Explain ${firstLibrary.heading}`, name: 'ask' as const, context: {question: `Explain ${firstLibrary.heading} (${firstLibrary.note})`}}]
       : []),
   ]);
 

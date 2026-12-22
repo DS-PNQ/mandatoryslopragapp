@@ -1,24 +1,31 @@
 // Hybrid retrieval with optional neural stages (see lib/rag/neural.ts):
 //
-//   library:  neural embeddings decide the order; LSA + e-means IVF and BM25
-//             only break ties and backfill (weighted RRF, NEURAL_FUSION in
+//   library:  one ranking decides the order: neural embeddings when a server is
+//             configured, else the learned sparse index (sparse.ts), which
+//             needs no model at query time. LSA + e-means IVF and BM25 only
+//             break ties and backfill (weighted RRF, NEURAL_FUSION in
 //             retrieve.ts) into 20 candidates, then the cross-encoder reranks
-//             them down to k. Without an embedder, LSA and BM25 are fused
-//             with equal weights as before.
+//             them down to k. With neither, LSA and BM25 are fused with equal
+//             weights.
 //   uploads:  the same, with BM25 as the lexical list.
 //
 // Why dense-first: on bench/retrieval-eval.json (52 questions) equal-weight
 // fusion cut Qwen3-Embedding's hit@1 from 92% to 69%; see bench/fusion-eval.ts.
 //
-// With no embedding or rerank server configured this is exactly the old
-// pipeline, so the app still runs anywhere (Vercel, a laptop, the tests).
+// The same holds for the sparse ranking (bench/builtin-eval.ts): fusing LSA and
+// BM25 in at equal weight took its hit@1 from 71% to 62%.
+//
+// With no embedding or rerank server configured nothing here calls a model, so
+// the app still runs anywhere (Vercel, a laptop, the tests).
 
 import {rankUploads, sendsWhole, uploadSelection, type Attachment, type RankedUploadChunk} from '../uploads/retrieve';
-import {getRetriever} from './load';
+import {getRetriever, getSparse} from './load';
 import {denseRanking, embedConfig, embedPassages, embedQuery, passageForEmbedding, rerankConfig, rerankOrder} from './neural';
 import {neuralFusion, type RetrievalResult} from './retrieve';
 
 const CANDIDATES = 20;
+/** Off-topic text scored up to 2.6 on whole words; the one evaluation question with no library word, 5.9. */
+const SPARSE_FLOOR = 4;
 const RRF_K = 60;
 
 export interface NeuralTrace {
@@ -30,7 +37,7 @@ export interface NeuralTrace {
 
 let libraryVectors: Promise<Float32Array[] | null> | null = null;
 
-/** Embeds the library once per process (110 passages, a second or two on a GPU). */
+/** Embeds the library once per process (163 passages, a second or two on a GPU). */
 function libraryEmbeddings(signal?: AbortSignal): Promise<Float32Array[] | null> {
   if (!embedConfig()) return Promise.resolve(null);
   libraryVectors ??= embedPassages(
@@ -67,6 +74,14 @@ export async function searchLibrary(
       ranking = denseRanking(q, vectors, CANDIDATES);
       neural.embedder = embedConfig()!.model;
     }
+  }
+  // LEMMA_SPARSE=off compares against LSA + BM25 alone (bench/builtin-eval.ts).
+  if (!ranking && process.env.LEMMA_SPARSE !== 'off') {
+    // Word pieces make almost any text match something. A question with no library
+    // vocabulary must match on whole words, and well, or it is off-topic.
+    const familiar = retriever.embed(query).known.length > 0;
+    const sparse = getSparse()?.rank(query, CANDIDATES, !familiar);
+    if (sparse?.length && (familiar || sparse[0].score >= SPARSE_FLOOR)) ranking = sparse;
   }
   const wide = retriever.search(query, rerankConfig() ? CANDIDATES : k, undefined, ranking, ranking ? neuralFusion() : undefined);
   if (wide.passages.length > 1 && rerankConfig()) {

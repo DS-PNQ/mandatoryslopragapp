@@ -767,7 +767,7 @@ function extractiveAnswer(sources: PromptSource[]): Block[] {
   const more = sources
     .slice(3)
     .filter((s) => s.entry.origin !== 'upload')
-    .map((s) => `Explain ${s.entry.heading.charAt(0).toLowerCase()}${s.entry.heading.slice(1)}`);
+    .map((s) => `Explain ${s.entry.heading}`);
   if (more.length) blocks.push({t: 'followups', items: more.slice(0, 3)});
   return blocks;
 }
