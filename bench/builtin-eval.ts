@@ -3,7 +3,9 @@
 //   held-out  50 on the ten newer notes, written before any tuning
 //   terms     12 names and acronyms
 //
-//   npx tsx bench/builtin-eval.ts
+//   npx tsx bench/builtin-eval.ts                      question encoder + sparse index
+//   LEMMA_ENCODER=off npx tsx bench/builtin-eval.ts    sparse index alone
+//   LEMMA_SPARSE=off npx tsx bench/builtin-eval.ts     LSA + BM25
 
 import {readFileSync} from 'node:fs';
 import {performance} from 'node:perf_hooks';

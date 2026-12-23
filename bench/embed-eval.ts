@@ -10,6 +10,7 @@
 
 import {readFileSync} from 'node:fs';
 import {performance} from 'node:perf_hooks';
+import {resetEncoder} from '../lib/rag/encoder';
 import {resetLibraryEmbeddings, searchLibrary, warmLibraryEmbeddings} from '../lib/rag/hybrid';
 import {denseRanking, embedPassages, embedQuery, passageForEmbedding, resetNeuralState} from '../lib/rag/neural';
 import {getRetriever} from '../lib/rag/load';
@@ -37,7 +38,8 @@ const qwen = {LEMMA_EMBED_URL: Qw!, LEMMA_EMBED_MODEL: 'qwen3-embedding-0.6b'};
 
 const configs: Config[] = [
   {name: 'old baseline: LSA + e-means + BM25', env: {LEMMA_SPARSE: 'off'}},
-  {name: 'built-in: learned sparse', env: {}},
+  {name: 'built-in: learned sparse', env: {LEMMA_ENCODER: 'off'}},
+  {name: 'built-in: question encoder + sparse', env: {}},
   ...(Qw ? [{name: 'Qwen3-Embedding alone', env: qwen, denseOnly: true}] : []),
   ...(G ? [{name: 'EmbeddingGemma 2 alone, QA task', env: gemma({LEMMA_EMBED_GEMMA_TASK: 'question answering'}), denseOnly: true}] : []),
   ...(G ? [{name: 'EmbeddingGemma 2 alone, search task', env: gemma({LEMMA_EMBED_GEMMA_TASK: 'search result'}), denseOnly: true}] : []),
@@ -54,7 +56,7 @@ const configs: Config[] = [
 const only = process.env.EVAL_ONLY?.toLowerCase();
 const selected = only ? configs.filter((c) => c.name.toLowerCase().includes(only)) : configs;
 
-const KEYS = ['LEMMA_EMBED_URL', 'LEMMA_EMBED_MODEL', 'LEMMA_EMBED_DIM', 'LEMMA_EMBED_GEMMA_TASK', 'LEMMA_RERANK_URL', 'LEMMA_FUSION_WEIGHTS', 'LEMMA_SPARSE'];
+const KEYS = ['LEMMA_EMBED_URL', 'LEMMA_EMBED_MODEL', 'LEMMA_EMBED_DIM', 'LEMMA_EMBED_GEMMA_TASK', 'LEMMA_RERANK_URL', 'LEMMA_FUSION_WEIGHTS', 'LEMMA_SPARSE', 'LEMMA_ENCODER'];
 
 async function rankedIds(cfg: Config, q: string): Promise<string[]> {
   if (cfg.denseOnly) {
@@ -76,6 +78,7 @@ for (const cfg of selected) {
   for (const k of KEYS) delete process.env[k];
   Object.assign(process.env, cfg.env);
   resetNeuralState();
+  resetEncoder();
   resetLibraryEmbeddings();
   let indexMs = 0;
   if (cfg.env.LEMMA_EMBED_URL && !cfg.denseOnly) {

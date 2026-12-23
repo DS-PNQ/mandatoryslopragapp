@@ -4,9 +4,12 @@ Research and measurements for LemmaSlop's library search, December 2026.
 
 ## Answer
 
-Run a learned sparse encoder over the notes once, offline, and commit its weights. A question then needs no model: it is split into tokens and looked up. This is now the app's default.
+Do the expensive encoding once, offline, and keep the work per question small. The app now does this in two layers:
 
-On 102 paraphrased questions it puts the right passage first 60 times, up from 46, for about the same query time (0.3 to 0.6 ms) and no new runtime dependency. If you later want more accuracy, the next step is a 23M-parameter query encoder searching vectors made by a larger model. It reached 60% hit@1 on held-out questions against 46%, at about 7 ms per question on CPU.
+1. **A learned sparse index.** A question needs no model: it is split into tokens and looked up, in 0.3 to 0.6 ms. On 102 paraphrased questions it puts the right passage first 60 times, against 46 for the old search.
+2. **A small question encoder on top.** A 23M-parameter model searches vectors made by a larger one, and its score is blended with the sparse one. That puts the right passage first 73 times and in the top six 98 times, for 3 to 6 ms on one CPU thread.
+
+If the encoder's 23 MB file or its runtime is missing, search falls back to the first layer.
 
 ## What was measured
 
@@ -23,11 +26,13 @@ Each cell is hit@1 / recall@6 / MRR@10.
 | LSA + IVF + BM25 (before) | none | 53.8 / 82.7 / 0.647 | 36.0 / 76.0 / 0.498 | 100 / 100 / 1.000 | 0.3–0.5 ms |
 | Same, plus study-bank questions in the index | none | 59.6 / 84.6 / 0.691 | 38.0 / 78.0 / 0.518 | 100 / 100 / 1.000 | same |
 | Static embeddings, potion-retrieval-32M | lookup table, 129 MB | 38.5 / 75.0 / 0.527 | 38.0 / 68.0 / 0.489 | 41.7 / 66.7 / 0.550 | 2 ms (Python) |
-| **Learned sparse, doc-v3-distill (now the default)** | **none** | **71.2 / 94.2 / 0.797** | **46.0 / 80.0 / 0.602** | **100 / 100 / 1.000** | **0.3–0.6 ms** |
+| Learned sparse, doc-v3-distill (fallback) | none | 71.2 / 94.2 / 0.797 | 46.0 / 80.0 / 0.602 | 100 / 100 / 1.000 | 0.3–0.6 ms |
 | LEAF, both sides | 23M parameters | 71.2 / 96.2 / 0.819 | 54.0 / 84.0 / 0.660 | 75.0 / 100 / 0.875 | 6.7 ms (Python) |
 | LEAF questions, Arctic-M passages | 23M parameters | 75.0 / 100 / 0.850 | 60.0 / 90.0 / 0.708 | 83.3 / 100 / 0.917 | 6.7 ms (Python) |
+| Same in the app: 8-bit model, 256 dimensions, no sparse score | 23M parameters | 76.9 / 98.1 / 0.850 | 56.0 / 88.0 / 0.683 | 75.0 / 100 / 0.861 | about 3 ms |
+| **LEAF questions, Arctic-M passages, blended with sparse (now the default)** | **23M parameters** | **80.8 / 100 / 0.878** | **62.0 / 92.0 / 0.731** | **91.7 / 100 / 0.958** | **3–6 ms** |
 
-Compared question by question with the old retriever, the sparse index gained 18 top hits and lost 4 (two-sided sign test, p = 0.004). Recall@6 gained 12 and lost 4 (p = 0.08), so that improvement is likely but not settled.
+Compared question by question with the old retriever, the sparse index gained 18 top hits and lost 4 (two-sided sign test, p = 0.004). Recall@6 gained 12 and lost 4 (p = 0.08), so that improvement is likely but not settled. Adding the encoder gained another 20 top hits and lost 7 (p = 0.02), and gained 10 in the top six and lost 1 (p = 0.01).
 
 The README's 92.3% for Qwen3-Embedding-0.6B was measured on the older 110-passage library and was not rerun, so it is not in this table.
 
@@ -36,6 +41,10 @@ The README's 92.3% for Qwen3-Embedding-0.6B was measured on the older 110-passag
 **Move the model to indexing time.** Inference-free sparse retrieval keeps the neural encoder on the document side only. It weights terms in context and adds related terms the passage never uses, which is what plain BM25 misses. Geng et al. report beating the previous best such model by 3.3 NDCG@10 on BEIR at 1.1 times BM25's client-side latency ([arXiv:2411.04403](https://arxiv.org/abs/2411.04403)). The model used here is the [doc-v3-distill](https://huggingface.co/opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill) release (67M parameters, Apache-2.0). Encoding all 163 passages took about 20 seconds on this machine's 4 CPU cores.
 
 **A small question encoder can search a larger model's vectors.** LEAF trains a 23M-parameter model into the same space as its 109M teacher. The paper reports 96.1% of the teacher's BEIR score on its own and 97.7% when the teacher encodes the documents ([arXiv:2509.12539](https://arxiv.org/abs/2509.12539)). The same pattern showed up here: encoding passages with the larger model raised held-out hit@1 from 54% to 60% at no query cost.
+
+**The encoder and the sparse index fix each other's mistakes.** The encoder alone misses some exact names, such as acronyms; the sparse index alone misses some paraphrases. Each passage's two scores are scaled so the average passage is 0 and the best is 1, then mixed 80% encoder, 20% sparse. The mix and the 256 dimensions were the best of 16 combinations on the tuning and terms sets together. Mixes from 10% to 60% sparse all scored within 4 points of it on tuning, so the exact number matters little. One of the 12 exact terms is now second instead of first.
+
+**The native runtime is worth its size.** On one thread, the ONNX runtime took 3 ms for a 24-token question with 119 MB of memory in total. The WebAssembly build took 20 ms with 477 MB.
 
 **Equal-weight fusion hurts when one list is much better.** Adding LSA and BM25 at equal weight cut the sparse index's tuning hit@1 from 71.2% to 61.5%. The app already lets one ranking lead when a neural embedder is configured, so the sparse index uses the same rule.
 
@@ -49,7 +58,9 @@ The README's 92.3% for Qwen3-Embedding-0.6B was measured on the older 110-passag
 
 ## What changed in the app
 
-- `scripts/encode_sparse.py` encodes the notes. Its output, `content/sparse/library.json` (235 KB) with the tokenizer vocabulary (232 KB), is committed.
+- `scripts/encode_library.py` encodes the notes with both document models. Its output is committed: `content/sparse/library.json` (235 KB) with the tokenizer vocabulary (232 KB), and `content/dense/library.json` (71 KB).
+- `scripts/fetch-encoder.ts` downloads the question encoder at build time, pinned to one revision and checked by SHA-256. `lib/rag/encoder.ts` runs it in the server.
+- The serverless bundle for questions grows to about 78 MB, most of it the runtime's shared library.
 - Each passage keeps its 128 strongest terms at 8 bits. That is 62% of the full weights with the same hit@1 and recall@6 on every set.
 - `lib/rag/wordpiece.ts` reproduces the model's tokenizer in TypeScript and matches the reference on all 114 evaluation questions.
 - Off-topic questions still return nothing. If a question shares no word with the library, it must match well on whole words.
@@ -59,14 +70,14 @@ The README's 92.3% for Qwen3-Embedding-0.6B was measured on the older 110-passag
 
 - The evaluation is small, and the questions, notes and study bank come from the same author. Real student questions may be harder.
 - Held-out scores are well below tuning scores for every retriever. The newer notes overlap more, and some questions avoid every key word on purpose.
-- Uploaded files still use BM25, because encoding them would need a model on the server.
+- Uploaded files still use BM25, because their passages would have to be encoded when a question is asked.
 - Python timings for LEAF and the static embeddings are not directly comparable with the TypeScript timings.
 - Answer quality with a language model was not measured, only whether the right passage was found.
 
 ## If you want to go further
 
-1. Add the LEAF question encoder as an option. It ships a 23 MB quantized ONNX file under Apache-2.0. The cost is an ONNX runtime dependency in the server, which was not tested here.
+1. Use the question encoder for uploads too. Encoding a 200-token passage takes about 22 ms on one thread, so a long PDF would need its vectors cached at upload time. There is no evaluation set for uploads yet.
 2. Use the reranker only when the top two sparse scores are close. It took 10.8 s per question on CPU in the earlier test, so skipping it on easy questions would save the most time. This has not been measured.
 3. Collect real questions that found the wrong passage and add them to `bench/`.
 
-Reproduce with `npx tsx bench/builtin-eval.ts`; set `LEMMA_SPARSE=off` for the old retriever.
+Reproduce with `npx tsx bench/builtin-eval.ts`; set `LEMMA_ENCODER=off` for the sparse index alone, or `LEMMA_SPARSE=off` for the old retriever.

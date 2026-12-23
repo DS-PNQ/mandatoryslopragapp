@@ -1,5 +1,7 @@
 import indexJson from '../../generated/index.json';
+import denseJson from '../../generated/dense.json';
 import sparseJson from '../../generated/sparse.json';
+import {DenseIndex, type DenseFile} from './encoder';
 import {Retriever} from './retrieve';
 import {SparseIndex, type SparseIndexFile} from './sparse';
 import type {IndexFile} from './types';
@@ -23,4 +25,13 @@ export function getSparse(): SparseIndex | null {
   const data = sparseJson as unknown as SparseIndexFile | null;
   sparse ??= data ? new SparseIndex(data, index.chunks) : null;
   return sparse;
+}
+
+let dense: DenseIndex | null | undefined;
+
+/** Passage vectors for the question encoder, or null when some passage has none. */
+export function getDense(): DenseIndex | null {
+  const data = denseJson as unknown as DenseFile | null;
+  dense ??= data ? new DenseIndex(data, index.chunks) : null;
+  return dense;
 }

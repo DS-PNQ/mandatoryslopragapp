@@ -2,7 +2,8 @@ import {existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'n
 import path from 'node:path';
 import {buildIndex} from '../lib/rag/build';
 import {parseNote, toChunks} from '../lib/rag/corpus';
-import {checkSparse, type SparseFile} from '../lib/rag/sparse';
+import type {DenseFile} from '../lib/rag/encoder';
+import {checkEncoding, type SparseFile} from '../lib/rag/sparse';
 import {buildStudyBank} from '../lib/study/bank';
 
 const root = process.cwd();
@@ -30,23 +31,23 @@ const studyFiles = readdirSync(studyDir)
 const bank = buildStudyBank(studyFiles, new Set(chunks.map((c) => c.id)));
 writeFileSync(path.join(outDir, 'study.json'), JSON.stringify(bank));
 
-// The learned sparse vectors are committed, not computed here: the build needs no model.
-const sparseDir = path.join(root, 'content', 'sparse');
-let sparse: SparseFile | null = existsSync(path.join(sparseDir, 'library.json'))
-  ? JSON.parse(readFileSync(path.join(sparseDir, 'library.json'), 'utf8'))
-  : null;
-if (sparse) {
-  const {missing, stale} = checkSparse(sparse, chunks);
-  if (stale.length) console.warn(`sparse: ${stale.length} passages changed since they were encoded; run scripts/encode_sparse.py`);
-  if (missing.length) {
-    console.warn(`sparse: off, ${missing.length} passages have no encoding (${missing[0]}, ...); run scripts/encode_sparse.py`);
-    sparse = null;
-  }
+// The passages' sparse and dense encodings are committed, not computed here: the
+// build needs no model.
+function encoding<T extends {passages: {id: string; hash: string}[]}>(kind: 'sparse' | 'dense'): T | null {
+  const file = path.join(root, 'content', kind, 'library.json');
+  if (!existsSync(file)) return null;
+  const data: T = JSON.parse(readFileSync(file, 'utf8'));
+  const {missing, stale} = checkEncoding(data, chunks);
+  if (stale.length) console.warn(`${kind}: ${stale.length} passages changed since they were encoded; run scripts/encode_library.py`);
+  if (missing.length === 0) return data;
+  console.warn(`${kind}: off, ${missing.length} passages have no encoding (${missing[0]}, ...); run scripts/encode_library.py`);
+  return null;
 }
-writeFileSync(
-  path.join(outDir, 'sparse.json'),
-  JSON.stringify(sparse && {file: sparse, vocab: readFileSync(path.join(sparseDir, 'vocab.txt'), 'utf8').trimEnd().split('\n')}),
-);
+const sparse = encoding<SparseFile>('sparse');
+const vocab = () => readFileSync(path.join(root, 'content', 'sparse', 'vocab.txt'), 'utf8').trimEnd().split('\n');
+writeFileSync(path.join(outDir, 'sparse.json'), JSON.stringify(sparse && {file: sparse, vocab: vocab()}));
+const dense = encoding<DenseFile>('dense');
+writeFileSync(path.join(outDir, 'dense.json'), JSON.stringify(dense));
 
 const t = index.training;
 console.log(
@@ -54,5 +55,6 @@ console.log(
     `e-means: k=${t.k} T=${t.epochs} B=${t.batchSize} alpha0=${t.alpha0.toFixed(3)} updates=${t.updates} ` +
     `revived=${t.revived} mse=${t.finalLoss.toFixed(4)} (Lloyd@25 ${t.lloydLoss25.toFixed(4)}) in ${ms} ms\n` +
     `study: ${bank.cards.length} flashcards and ${bank.questions.length} quiz questions from ${studyFiles.length} files\n` +
-    `sparse: ${sparse ? `${sparse.passages.length} passages encoded by ${sparse.model}` : 'off'}`,
+    `sparse: ${sparse ? `${sparse.passages.length} passages encoded by ${sparse.model}` : 'off'}\n` +
+    `dense: ${dense ? `${dense.passages.length} vectors by ${dense.model}` : 'off'}`,
 );

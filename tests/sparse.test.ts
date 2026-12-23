@@ -3,8 +3,11 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {searchLibrary} from '../lib/rag/hybrid';
 import {getRetriever} from '../lib/rag/load';
-import {checkSparse, SparseIndex, type SparseFile} from '../lib/rag/sparse';
+import {checkEncoding, SparseIndex, type SparseFile} from '../lib/rag/sparse';
 import {wordpiece} from '../lib/rag/wordpiece';
+
+// These tests cover the sparse index alone; tests/encoder.test.ts adds the encoder.
+process.env.LEMMA_ENCODER = 'off';
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const file: SparseFile = JSON.parse(read('../content/sparse/library.json'));
@@ -28,14 +31,14 @@ test('WordPiece handles accents, unknown characters, empty and over-long input',
 });
 
 test('the committed encoding is complete and current', () => {
-  // Fails after a note is edited: run scripts/encode_sparse.py.
-  assert.deepEqual(checkSparse(file, chunks), {missing: [], stale: []});
+  // Fails after a note is edited: run scripts/encode_library.py.
+  assert.deepEqual(checkEncoding(file, chunks), {missing: [], stale: []});
   assert.equal(file.passages.length, chunks.length);
 });
 
 test('an edited passage is reported as stale and a new one as missing', () => {
   const edited = [{...chunks[0], text: `${chunks[0].text} More.`}, {...chunks[1], id: 'new#passage'}];
-  assert.deepEqual(checkSparse(file, edited), {stale: [chunks[0].id], missing: ['new#passage']});
+  assert.deepEqual(checkEncoding(file, edited), {stale: [chunks[0].id], missing: ['new#passage']});
 });
 
 test('scores are the sum of idf x weight over shared tokens', () => {

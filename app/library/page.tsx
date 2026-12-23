@@ -37,7 +37,7 @@ export default function LibraryPage() {
           Each passage is a TF-IDF vector projected onto {t.d} latent dimensions. The cells come from e-means,
           mini-batch k-means with exponential-moving-average centroids (Bessa et al., arXiv:2611.09501). A question{' '}
           {getSparse()
-            ? `is ranked by a learned sparse index that needs no model when you ask; the nearest ${index.ivf.nprobe} cells and keyword search fill in behind it.`
+            ? `is ranked by a learned sparse index together with a small question encoder, when that is installed; the nearest ${index.ivf.nprobe} cells and keyword search fill in behind it.`
             : `is matched against the nearest ${index.ivf.nprobe} cells and fused with keyword search.`}
         </p>
       </header>

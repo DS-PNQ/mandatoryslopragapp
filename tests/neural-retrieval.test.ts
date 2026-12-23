@@ -1,6 +1,6 @@
 // Neural retrieval stages against mock llama-server endpoints: embeddings are
 // fused into the library and upload rankings, the reranker reorders the
-// candidates, and a dead endpoint falls back to LSA + BM25 without failing.
+// candidates, and a dead endpoint falls back to the built-in search without failing.
 
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -71,7 +71,7 @@ test('embeddings and reranker shape library and upload retrieval', async () => {
   }
 });
 
-test('a dead embedding or rerank endpoint falls back to LSA and BM25', async () => {
+test('a dead embedding or rerank endpoint falls back to the built-in search', async () => {
   process.env.LEMMA_EMBED_URL = 'http://127.0.0.1:9/v1';
   process.env.LEMMA_RERANK_URL = 'http://127.0.0.1:9/v1';
   try {
@@ -79,7 +79,8 @@ test('a dead embedding or rerank endpoint falls back to LSA and BM25', async () 
     const {resetNeuralState} = await import('../lib/rag/neural');
     resetNeuralState();
     const r = await searchLibrary('ratio test for series', 6);
-    assert.equal(r.neural.embedder, null);
+    // The in-process encoder takes over when its model has been fetched.
+    assert.ok([null, 'mdbr-leaf-ir'].includes(r.neural.embedder), String(r.neural.embedder));
     assert.equal(r.neural.reranker, null);
     assert.equal(r.passages.length, 6);
   } finally {

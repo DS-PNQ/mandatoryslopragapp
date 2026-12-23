@@ -1,8 +1,9 @@
 // Hybrid retrieval with optional neural stages (see lib/rag/neural.ts):
 //
 //   library:  one ranking decides the order: neural embeddings when a server is
-//             configured, else the learned sparse index (sparse.ts), which
-//             needs no model at query time. LSA + e-means IVF and BM25 only
+//             configured, else a small in-process question encoder blended
+//             with the learned sparse index (encoder.ts, sparse.ts), else the
+//             sparse index alone, which needs no model at query time. LSA + e-means IVF and BM25 only
 //             break ties and backfill (weighted RRF, NEURAL_FUSION in
 //             retrieve.ts) into 20 candidates, then the cross-encoder reranks
 //             them down to k. With neither, LSA and BM25 are fused with equal
@@ -15,16 +16,17 @@
 // The same holds for the sparse ranking (bench/builtin-eval.ts): fusing LSA and
 // BM25 in at equal weight took its hit@1 from 71% to 62%.
 //
-// With no embedding or rerank server configured nothing here calls a model, so
-// the app still runs anywhere (Vercel, a laptop, the tests).
+// Nothing here needs a server or the network: without the encoder's files the
+// app still runs anywhere (Vercel, a laptop, the tests).
 
 import {rankUploads, sendsWhole, uploadSelection, type Attachment, type RankedUploadChunk} from '../uploads/retrieve';
-import {getRetriever, getSparse} from './load';
+import {blend, ENCODER_MODEL, questionEncoder} from './encoder';
+import {getDense, getRetriever, getSparse} from './load';
 import {denseRanking, embedConfig, embedPassages, embedQuery, passageForEmbedding, rerankConfig, rerankOrder} from './neural';
 import {neuralFusion, type RetrievalResult} from './retrieve';
 
 const CANDIDATES = 20;
-/** Off-topic text scored up to 2.6 on whole words; the one evaluation question with no library word, 5.9. */
+/** Off-topic text scored up to 0.94 on whole words; the one evaluation question with no library word, 5.9. */
 const SPARSE_FLOOR = 4;
 const RRF_K = 60;
 
@@ -80,8 +82,19 @@ export async function searchLibrary(
     // Word pieces make almost any text match something. A question with no library
     // vocabulary must match on whole words, and well, or it is off-topic.
     const familiar = retriever.embed(query).known.length > 0;
-    const sparse = getSparse()?.rank(query, CANDIDATES, !familiar);
-    if (sparse?.length && (familiar || sparse[0].score >= SPARSE_FLOOR)) ranking = sparse;
+    const index = getSparse();
+    const sparse = index?.rank(query, retriever.chunks.length, !familiar) ?? [];
+    if (index && sparse.length && (familiar || sparse[0].score >= SPARSE_FLOOR)) {
+      ranking = sparse;
+      const dense = getDense();
+      const encode = dense && (await questionEncoder());
+      const question = await encode?.(query, (text) => index.tokenize(text));
+      if (dense && question) {
+        ranking = blend(dense.scores(question), sparse);
+        neural.embedder = ENCODER_MODEL;
+      }
+      ranking = ranking.slice(0, CANDIDATES);
+    }
   }
   const wide = retriever.search(query, rerankConfig() ? CANDIDATES : k, undefined, ranking, ranking ? neuralFusion() : undefined);
   if (wide.passages.length > 1 && rerankConfig()) {

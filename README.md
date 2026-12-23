@@ -95,7 +95,7 @@ Then set `MIOTTS_URL=http://127.0.0.1:8001` (and `MIOTTS_PRESET` if the preset h
 
 ## How a question is answered
 
-1. **Match.** The question is split into WordPiece tokens and looked up in a learned sparse index: a document encoder weighted every passage's terms, including related ones it never uses, ahead of time. No model runs when you ask. This ranking decides the order.
+1. **Match.** The question is split into WordPiece tokens and looked up in a learned sparse index: a document encoder weighted every passage's terms, including related ones it never uses, ahead of time. A 23M-parameter question encoder, running inside the server, then compares the question's meaning with passage vectors that a larger model made ahead of time. Four parts encoder to one part sparse decides the order.
 2. **Embed.** The question is also tokenized by word (LaTeX commands kept as words, so `\nabla` matches "nabla") and folded into the LSA space built from the notes: TF-IDF, then a truncated SVD to 64 dimensions.
 3. **Probe.** The nearest 16 of 64 e-means cells are scanned and the passages in them ranked by cosine similarity. The page reports how many passages were scanned and the recall against an exhaustive scan.
 4. **Fuse.** BM25 ranks all passages lexically. Reciprocal rank fusion (k = 60) combines the lists, with BM25 and the LSA ranking only breaking ties and filling in after the leading one. With an embedding server configured, a neural dense ranking leads instead of the sparse one (see below).
@@ -103,16 +103,19 @@ Then set `MIOTTS_URL=http://127.0.0.1:8001` (and `MIOTTS_PRESET` if the preset h
 6. **Write.** The model writes JSON Lines in a small block vocabulary (paragraph, equation, steps, statement, caveat, animation, follow-ups). The server validates each line and translates it into A2UI components, so the model can never place a component outside the catalog or inject HTML.
 7. **Render.** The browser's A2UI `MessageProcessor` applies the messages as they arrive. Markdown is escaped before parsing, links are dropped, and KaTeX runs with `trust: false`.
 
-### Retrieval without a model
+### Built-in retrieval
 
-On the current 163-passage library, measured with `npx tsx bench/builtin-eval.ts` (hit@1 / recall@6 / MRR@10, under 1 ms per question in both cases):
+On the current 163-passage library, measured with `npx tsx bench/builtin-eval.ts` (hit@1 / recall@6 / MRR@10):
 
-| Built-in retrieval | 52 tuning questions | 50 held-out questions | 12 exact terms |
-|---|---|---|---|
-| LSA + e-means + BM25 (`LEMMA_SPARSE=off`) | 53.8% / 82.7% / 0.647 | 36.0% / 76.0% / 0.498 | 100% / 100% / 1.000 |
-| **Learned sparse first (now)** | **71.2% / 94.2% / 0.797** | **46.0% / 80.0% / 0.602** | 100% / 100% / 1.000 |
+| Built-in retrieval | 52 tuning questions | 50 held-out questions | 12 exact terms | Per question |
+|---|---|---|---|---|
+| LSA + e-means + BM25 (`LEMMA_SPARSE=off`) | 53.8% / 82.7% / 0.647 | 36.0% / 76.0% / 0.498 | 100% / 100% / 1.000 | <1 ms |
+| Learned sparse, no model at query time (`LEMMA_ENCODER=off`) | 71.2% / 94.2% / 0.797 | 46.0% / 80.0% / 0.602 | 100% / 100% / 1.000 | <1 ms |
+| **Question encoder + learned sparse (now)** | **80.8% / 100% / 0.878** | **62.0% / 92.0% / 0.731** | 91.7% / 100% / 0.958 | 3–6 ms |
 
-The encoder is OpenSearch's [neural-sparse doc-v3-distill](https://huggingface.co/opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill) (Apache 2.0). It ran once and its weights are committed in `content/sparse/`. The research behind this choice, the alternatives measured and the limits are in [docs/low-compute-rag.md](docs/low-compute-rag.md).
+Two document encoders ran once, and their output is committed: OpenSearch's [neural-sparse doc-v3-distill](https://huggingface.co/opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill) in `content/sparse/` and Snowflake's [Arctic-embed-m v1.5](https://huggingface.co/Snowflake/snowflake-arctic-embed-m-v1.5) in `content/dense/`. Questions are encoded by MongoDB's [LEAF-IR](https://huggingface.co/MongoDB/mdbr-leaf-ir), which shares Arctic's vector space (all three Apache 2.0).
+
+`npm run dev` and `npm run build` download LEAF-IR's 23 MB file from Hugging Face the first time, pinned and checked by SHA-256, into `generated/encoder/`. It runs on the CPU through `onnxruntime-node`, an optional dependency. If the download or the runtime is missing, or with `LEMMA_ENCODER=off`, search uses the sparse index alone. Behind a proxy, set `NODE_USE_ENV_PROXY=1` (Node 22.21 or newer) so the download uses `HTTPS_PROXY`. Uploads do not use the encoder; they are ranked by BM25 unless an embedding server is set. The research behind this choice, the alternatives measured and the limits are in [docs/low-compute-rag.md](docs/low-compute-rag.md).
 
 ## Neural retrieval (optional)
 
@@ -320,7 +323,7 @@ The tests run the Opus and LFM3 paths against local mock servers (no keys or net
 
 The repository deploys as a standard Next.js project; `vercel.json` sets the build command. In the Vercel project settings, add `ANTHROPIC_API_KEY` and/or `OPENROUTER_API_KEY` as environment variables. A local `LFM3_BASE_URL` will not be reachable from Vercel, so use OpenRouter for LFM3 there.
 
-Vercel functions accept request bodies up to 4.5 MB, so uploads are limited to about that size there, and Manim is not available, so animation answers show their scene code instead of a video.
+Vercel functions accept request bodies up to 4.5 MB, so uploads are limited to about that size there, and Manim is not available, so animation answers show their scene code instead of a video. The question encoder and its runtime are bundled with `/api/ask` (about 78 MB unpacked, under the 250 MB limit).
 
 ## Quiz and flashcard modes
 
@@ -363,10 +366,10 @@ why: $\frac{(n+1)^2}{2n^2} \to \frac12$.
 
 Each file in `content/notes/` is one note with frontmatter (`id`, `title`, `area`). Every `## ` section becomes one retrievable passage. Write math in `$…$` and `$$…$$`.
 
-Then encode the notes for the sparse index, which needs Python with `torch` and `transformers` and takes about 20 seconds on a CPU:
+Then encode the notes for search, which needs Python with `torch` and `transformers` and takes a minute or two on a CPU:
 
 ```bash
-npm run index && python scripts/encode_sparse.py && npm run index
+npm run index && python scripts/encode_library.py && npm run index
 ```
 
 If you skip this after editing a passage, the build warns and keeps the old encoding; after adding one, it falls back to LSA + BM25. `npm test` fails in both cases.
@@ -379,16 +382,17 @@ The interface was redesigned with the [UI UX Pro Max](https://github.com/nextlev
 
 ## License
 
-LemmaSlop is released under the [MIT License](LICENSE). The project-scoped skills in `.claude/skills/` keep their own licenses (UI UX Pro Max and logo-design are both MIT). Model weights are downloaded at run time under their own licenses (Ternary Bonsai, the sparse encoder, the Qwen3 embedding and reranker, EmbeddingGemma 2, and MioTTS are Apache 2.0; LFM3 has Liquid AI's license), and the default MioTTS reference voice has the use restrictions described above.
+LemmaSlop is released under the [MIT License](LICENSE). The project-scoped skills in `.claude/skills/` keep their own licenses (UI UX Pro Max and logo-design are both MIT). Model weights are downloaded at run time under their own licenses (Ternary Bonsai, the sparse encoder, Arctic-embed-m, LEAF-IR, the Qwen3 embedding and reranker, EmbeddingGemma 2, and MioTTS are Apache 2.0; LFM3 has Liquid AI's license), and the default MioTTS reference voice has the use restrictions described above.
 
 ## Layout
 
 ```
 content/notes/              the library (31 notes, 163 passages)
 content/sparse/             learned sparse encoding of the notes, and its vocabulary
+content/dense/              passage vectors for the question encoder
 content/study/              the study bank: flashcards and quiz questions per note section
 lib/study/                  study bank parser and the quiz / flashcard session pipeline
-lib/rag/                    learned sparse index, LSA, e-means, IVF + BM25, neural embeddings + reranker
+lib/rag/                    question encoder, learned sparse index, LSA, e-means, IVF + BM25, neural embeddings + reranker
 lib/uploads/                file parsing (PDF, Word, text, images), scanned-PDF transcription and upload retrieval
 lib/manim/render.ts         Manim render service (sandbox, queue, cleanup)
 lib/manim/storyboard.ts     storyboard scene built from an answer (the animation fallback)
@@ -405,7 +409,8 @@ components/SourcesPanel.tsx the sources list
 app/api/                    ask, upload, and animation video routes
 app/library/                index report and e-means training curves
 scripts/build-index.ts      builds generated/index.json
-scripts/encode_sparse.py    encodes the notes for the sparse index
+scripts/encode_library.py   encodes the notes for the sparse index and the question encoder
+scripts/fetch-encoder.ts    downloads the question encoder
 design-system/lemmaslop/    UI UX Pro Max design system, page overrides, and logo/
 .claude/skills/             ui-ux-pro-max and logo-design, project-scoped
 colab/lemmaslop-colab.ipynb Colab notebook (Bonsai + MTP, neural retrieval, Manim, MioTTS)
