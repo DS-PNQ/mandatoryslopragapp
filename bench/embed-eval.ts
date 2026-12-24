@@ -1,14 +1,16 @@
-// Retrieval evaluation over the notes library: 52 student-style questions,
-// paraphrased away from the section titles, each with its correct passage(s)
-// (bench/retrieval-eval.json). Runs the app's own searchLibrary() under each
+// Retrieval evaluation over the notes library, comparing the built-in search
+// with embedding and rerank servers on the three question sets of
+// bench/builtin-eval.ts (tuning, held-out, terms). Runs the app's own searchLibrary() under each
 // configuration, so prompt formats and fusion are exactly what the app does.
 //
 //   EVAL_GEMMA_URL=http://127.0.0.1:8201/v1 EVAL_QWEN_URL=http://127.0.0.1:8202/v1 \
 //   EVAL_RERANK_URL=http://127.0.0.1:8203/v1 npx tsx bench/embed-eval.ts
 //
-// Any URL left out skips the configurations that need it.
+// Any URL left out skips the configurations that need it. EVAL_ONLY="reranker"
+// (a substring) runs only the matching configurations, EVAL_SET=held-out one set. EVAL_DUMP=file.json saves
+// each question's rank, for paired comparisons.
 
-import {readFileSync} from 'node:fs';
+import {readFileSync, writeFileSync} from 'node:fs';
 import {performance} from 'node:perf_hooks';
 import {resetEncoder} from '../lib/rag/encoder';
 import {resetLibraryEmbeddings, searchLibrary, warmLibraryEmbeddings} from '../lib/rag/hybrid';
@@ -20,7 +22,9 @@ interface Item {
   gold: string[];
 }
 
-const items: Item[] = JSON.parse(readFileSync(new URL('./retrieval-eval.json', import.meta.url), 'utf8'));
+const sets = Object.entries({tuning: 'retrieval-eval', 'held-out': 'retrieval-eval-heldout', terms: 'retrieval-eval-terms'}).map(
+  ([name, file]) => ({name, items: JSON.parse(readFileSync(new URL(`./${file}.json`, import.meta.url), 'utf8')) as Item[]}),
+);
 const chunks = getRetriever().chunks;
 
 interface Config {
@@ -52,7 +56,6 @@ const configs: Config[] = [
   ...(R && G ? [{name: 'app: EmbeddingGemma 2, dense-first + reranker', env: {...gemma({LEMMA_EMBED_GEMMA_TASK: 'search result'}), LEMMA_RERANK_URL: R}}] : []),
 ];
 
-// EVAL_ONLY="reranker" (a substring) runs only the matching configurations.
 const only = process.env.EVAL_ONLY?.toLowerCase();
 const selected = only ? configs.filter((c) => c.name.toLowerCase().includes(only)) : configs;
 
@@ -73,7 +76,8 @@ async function rankedIds(cfg: Config, q: string): Promise<string[]> {
   return r.passages.map((p) => p.chunk.id);
 }
 
-const rows: string[] = [];
+const dump: Record<string, number[]> = {};
+console.log('| configuration | set | hit@1 | recall@6 | recall@20 | MRR@10 | per question | embed library |');
 for (const cfg of selected) {
   for (const k of KEYS) delete process.env[k];
   Object.assign(process.env, cfg.env);
@@ -86,29 +90,21 @@ for (const cfg of selected) {
     await warmLibraryEmbeddings();
     indexMs = performance.now() - t;
   }
-  let r1 = 0;
-  let r6 = 0;
-  let r20 = 0;
-  let mrr = 0;
-  const t0 = performance.now();
-  for (const it of items) {
-    const ids = await rankedIds(cfg, it.q);
-    const rank = ids.findIndex((id) => it.gold.includes(id));
-    if (rank === 0) r1++;
-    if (rank >= 0 && rank < 6) r6++;
-    if (rank >= 0) r20++;
-    if (rank >= 0 && rank < 10) mrr += 1 / (rank + 1);
+  for (const {name, items} of sets) {
+    if (process.env.EVAL_SET && process.env.EVAL_SET !== name) continue;
+    const ranks: number[] = [];
+    const t0 = performance.now();
+    for (const it of items) {
+      const ids = await rankedIds(cfg, it.q);
+      ranks.push(ids.findIndex((id) => it.gold.includes(id)));
+    }
+    const perQuery = (performance.now() - t0) / items.length;
+    dump[`${cfg.name}/${name}`] = ranks;
+    const within = (k: number) => `${((100 * ranks.filter((r) => r >= 0 && r < k).length) / items.length).toFixed(1)}%`.padStart(6);
+    const mrr = ranks.reduce((sum, r) => sum + (r >= 0 && r < 10 ? 1 / (r + 1) : 0), 0) / items.length;
+    console.log(
+      `| ${cfg.name.padEnd(40)} | ${name.padEnd(8)} | ${within(1)} | ${within(6)} | ${within(20)} | ${mrr.toFixed(3)} | ${perQuery.toFixed(0).padStart(5)} ms | ${indexMs ? `${(indexMs / 1000).toFixed(1)} s` : '-'} |`,
+    );
   }
-  const perQuery = (performance.now() - t0) / items.length;
-  const n = items.length;
-  const pct = (x: number) => `${((100 * x) / n).toFixed(1)}%`.padStart(6);
-  rows.push(
-    `| ${cfg.name.padEnd(40)} | ${pct(r1)} | ${pct(r6)} | ${pct(r20)} | ${(mrr / n).toFixed(3)} | ${perQuery.toFixed(0).padStart(5)} ms | ${indexMs ? `${(indexMs / 1000).toFixed(1)} s` : '-'} |`,
-  );
-  console.log(rows.at(-1));
 }
-
-console.log(`\n${items.length} questions, CPU (llama.cpp, 4 threads), Q8_0 models.\n`);
-console.log('| Configuration | Hit@1 | Recall@6 | Recall@20 | MRR@10 | Per question | Embed library |');
-console.log('|---|---|---|---|---|---|---|');
-for (const r of rows) console.log(r);
+if (process.env.EVAL_DUMP) writeFileSync(process.env.EVAL_DUMP, JSON.stringify(dump));

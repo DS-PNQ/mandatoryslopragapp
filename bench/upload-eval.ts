@@ -6,6 +6,7 @@
 //
 //   npx tsx bench/upload-eval.ts [qasper-test-v0.3.json [papers]]
 //   LEMMA_ENCODER=off npx tsx bench/upload-eval.ts ...    BM25 alone
+//   LEMMA_EMBED_URL=http://127.0.0.1:8202/v1 LEMMA_EMBED_TIMEOUT_MS=120000 npx tsx ...    an embedding server
 //
 // hit@k: some evidence is in the first k passages. The opening passage the app
 // adds after the ranked six is not counted.
@@ -47,6 +48,7 @@ function qasper(file: string, papers: number): Doc[] {
 }
 
 async function run(name: string, docs: Doc[]) {
+  const used = new Set<string>();
   let n = 0, h1 = 0, h6 = 0, mrr = 0, first = 0, later = 0, uploads = 0;
   for (const [i, doc] of docs.entries()) {
     const upload: Attachment = {id: `u${i}`, name: 'upload.txt', kind: 'text', text: doc.text};
@@ -54,7 +56,8 @@ async function run(name: string, docs: Doc[]) {
     uploads++;
     for (const [j, item] of doc.items.entries()) {
       const started = performance.now();
-      const {chunks} = await searchUploads(item.q, [upload], 6);
+      const {chunks, neural} = await searchUploads(item.q, [upload], 6);
+      used.add(neural.embedder ?? 'BM25');
       if (j === 0) first += performance.now() - started;
       else later += performance.now() - started;
       const rank = chunks.findIndex((c) => c.rank !== null && item.evidence.some((e) => flat(c.text).includes(e)));
@@ -65,12 +68,13 @@ async function run(name: string, docs: Doc[]) {
         mrr += 1 / (rank + 1);
       }
     }
+    if (process.env.EVAL_PROGRESS) console.error(`${name} ${i + 1}/${docs.length}`);
   }
   clearUploadCache();
   const pct = (x: number) => `${((100 * x) / n).toFixed(1)}%`;
   console.log(
     `${name.padEnd(7)} n=${n} on ${uploads} uploads  hit@1 ${pct(h1)}  hit@6 ${pct(h6)}  MRR@6 ${(mrr / n).toFixed(3)}  ` +
-      `first question ${(first / uploads).toFixed(0)} ms, later ${(later / Math.max(1, n - uploads)).toFixed(0)} ms`,
+      `first question ${(first / uploads).toFixed(0)} ms, later ${(later / Math.max(1, n - uploads)).toFixed(0)} ms  ranked by ${[...used].join(', ')}`,
   );
 }
 
