@@ -89,15 +89,17 @@ The app can also use Qwen3-Embedding-0.6B and Qwen3-Reranker-0.6B from llama.cpp
 | Per question | 3–6 ms | 200–320 ms | 14 s |
 | Encoding the library | done offline | 57 s per server start | 65 s per server start |
 
-| Uploads (hit@1 / hit@6) | Built-in (default) | Qwen3 embeddings |
-|---|---|---|
-| These notes as one file, 102 questions | 56.9 / 82.4 | 71.6 / 96.1 |
-| First 60 QASPER test papers, 156 questions on the 46 long enough to rank | 26.3 / 71.2 | 19.9 / 66.7 |
-| First question on an upload | 0.4–1.2 s | 14–56 s |
+| Uploads (hit@1 / hit@6) | Built-in (default) | Qwen3, before | Qwen3, now |
+|---|---|---|---|
+| These notes as one file, 102 questions | 56.9 / 82.4 | 71.6 / 96.1 | 69.6 / 96.1 |
+| First 60 QASPER test papers, 156 questions on the 46 long enough to rank | 26.3 / 71.2 | 19.9 / 66.7 | 28.8 / 69.9 |
+| First question on an upload | 0.4–1.2 s | 14–56 s | 14–56 s |
 
 - **On maths, Qwen3 is better at putting the right passage first.** On the 102 library questions it gained 16 and lost 4 (p = 0.01). The top six is a tie, 99 against 98, and six passages are what the answer model reads.
 - **The reranker is the most accurate and by far the slowest.** Against the built-in search it gained 12 first places and lost 1 on the held-out questions (p = 0.003).
-- **On research papers Qwen3 did worse**, and no better than BM25 alone (21.2 / 67.9 on the same papers). Two likely reasons, neither tested: with an embedding server the app gives BM25 almost no weight, and its instruction to Qwen3 says the question is about mathematics.
+- **On research papers Qwen3 first did worse**, and no better than BM25 alone (21.2 / 67.9 on the same papers). The app gave BM25 almost no weight and told Qwen3 that every question was about mathematics. Uploads now use Qwen3's own web-search instruction and score 80% Qwen3, 20% BM25. Both were chosen for the best average MRR on 146 QASPER dev questions and the 52 tuning questions on these notes. On the test papers that gained 14 first places and lost 1 (p = 0.001); the top six gained 9 and lost 3 (p = 0.15). On the 50 held-out questions about the notes, hit@1 went from 62 to 58 and hit@6 from 92 to 94, both within noise.
+- **Qwen3 still reads every passage.** Limiting it to BM25's best 30 changed nothing on papers but cut hit@6 on the notes from 94.1 to 89.2 at the 60/40 blend. The built-in encoder loses less from that limit there (83.3 against 86.3, 3 questions).
+- **EmbeddingGemma 2 uses the same 80/20 blend on uploads**, but was not measured with it.
 - **On a slow CPU Qwen3 can time out on uploads.** These runs allowed 120 s per batch of 32 passages. The app's default is 20 s (`LEMMA_EMBED_TIMEOUT_MS`), after which it falls back to the built-in encoder.
 
 So the built-in encoder stays the default, and Qwen3 is worth running where there is a GPU.

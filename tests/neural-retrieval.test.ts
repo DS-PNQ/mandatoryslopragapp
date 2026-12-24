@@ -65,6 +65,10 @@ test('embeddings and reranker shape library and upload retrieval', async () => {
     const up = await searchUploads('Which eigenvalue facts hold for symmetric matrices?', [{id: 'a1', name: 'notes.txt', kind: 'text', text}], 3);
     assert.equal(up.neural.reranker, 'qwen3-reranker-0.6b');
     assert.match(up.chunks[0].text, /eigenvalue/);
+    // Uploads can be about anything, so their questions are not called mathematics.
+    const asked = emb.seen.flatMap((x) => x.body.input as string[]).filter((x) => x.includes('Which eigenvalue facts'));
+    assert.equal(asked.length, 1);
+    assert.match(asked[0], /^Instruct: Given a web search query/);
   } finally {
     emb.server.close();
     rr.server.close();
@@ -86,6 +90,28 @@ test('a dead embedding or rerank endpoint falls back to the built-in search', as
   } finally {
     delete process.env.LEMMA_EMBED_URL;
     delete process.env.LEMMA_RERANK_URL;
+  }
+});
+
+test('on uploads the keyword match decides between passages the embedder scores alike', async () => {
+  // Every passage gets the same vector except the first, which is slightly closer to the question.
+  const emb = await serve((_p, body) => ({
+    data: body.input.map((s: string, index: number) => ({index, embedding: s.startsWith('Instruct') || s.includes('Paragraph 0 ') ? [1, 0] : s.includes('Zorn') ? [1, 0.05] : [0, 1]})),
+  }));
+  process.env.LEMMA_EMBED_URL = emb.url;
+  try {
+    const {searchUploads} = await import('../lib/rag/hybrid');
+    const {resetNeuralState} = await import('../lib/rag/neural');
+    resetNeuralState();
+    const filler = Array.from({length: 240}, (_, i) => `Paragraph ${i} about probability and random variables, with nothing on ordered sets.`);
+    const text = [...filler, "Zorn's lemma gives a maximal element."].join('\n\n');
+    const {chunks, neural} = await searchUploads("What does Zorn's lemma say?", [{id: 'z', name: 'z.txt', kind: 'text', text}], 3);
+    assert.equal(neural.embedder, 'qwen3-embedding-0.6b');
+    assert.match(chunks[0].text, /Zorn/);
+    assert.match(chunks[1].text, /Paragraph 0 /);
+  } finally {
+    delete process.env.LEMMA_EMBED_URL;
+    emb.server.close();
   }
 });
 

@@ -8,8 +8,9 @@
 //             retrieve.ts) into 20 candidates, then the cross-encoder reranks
 //             them down to k. With neither, LSA and BM25 are fused with equal
 //             weights.
-//   uploads:  with an embedding server the same, with BM25 as the lexical list;
-//             else the question encoder reorders the best BM25 matches.
+//   uploads:  BM25 scores blended with those of an embedding server, which reads
+//             every passage, or else of the question encoder, which reads only
+//             the best BM25 matches. Then the reranker, when set.
 //
 // Why dense-first: on bench/retrieval-eval.json (52 questions) equal-weight
 // fusion cut Qwen3-Embedding's hit@1 from 92% to 69%; see bench/fusion-eval.ts.
@@ -23,13 +24,12 @@
 import {openings, rankUploads, sendsWhole, uploadSelection, type Attachment, type RankedUploadChunk} from '../uploads/retrieve';
 import {blend, ENCODER_MODEL, QUERY_PROMPT, questionEncoder, unit} from './encoder';
 import {getDense, getRetriever, getSparse} from './load';
-import {cosine, denseRanking, embedConfig, embedPassages, embedQuery, passageForEmbedding, rerankConfig, rerankOrder} from './neural';
+import {cosine, denseRanking, embedConfig, embedPassages, embedQuery, passageForEmbedding, rerankConfig, rerankOrder, UPLOAD_INSTRUCTION} from './neural';
 import {neuralFusion, type RetrievalResult} from './retrieve';
 
 const CANDIDATES = 20;
 /** Off-topic text scored up to 0.94 on whole words; the one evaluation question with no library word, 5.9. */
 const SPARSE_FLOOR = 4;
-const RRF_K = 60;
 /**
  * Upload passages the encoder reads per question, about 20 ms each the first
  * time, and its share of the score. Reading every passage was no better, even
@@ -37,6 +37,12 @@ const RRF_K = 60;
  */
 const UPLOAD_CANDIDATES = 30;
 const UPLOAD_WEIGHT = 0.6;
+/**
+ * An embedding server's share of the score on uploads. Chosen for
+ * Qwen3-Embedding on research papers and these notes together; letting its order
+ * decide alone, as in the library, did no better than BM25 on papers.
+ */
+const UPLOAD_SERVER_WEIGHT = 0.8;
 
 export interface NeuralTrace {
   /** Model name of the embedder, when its ranking was fused in. */
@@ -160,8 +166,8 @@ async function encodeUploads(question: string, attachments: Attachment[], signal
 
 /**
  * Ranks upload passages. Small selections are still sent whole; larger ones
- * fuse BM25 with neural embeddings, from a server or the question encoder, and
- * are reranked when a server is set.
+ * blend BM25 with embeddings, from a server or the question encoder, and are
+ * reranked when a server is set.
  */
 export async function searchUploads(
   question: string,
@@ -175,29 +181,17 @@ export async function searchUploads(
 
   let candidates = lexical;
   if (embedConfig()) {
-    const chunks = uploadSelection(attachments).chunks;
+    const {chunks, bm25} = uploadSelection(attachments);
     const [q, vectors] = await Promise.all([
-      embedQuery(question, signal),
+      embedQuery(question, signal, UPLOAD_INSTRUCTION),
       embedPassages(chunks.map((c) => passageForEmbedding(`${c.sourceName}, ${c.heading}`, c.text)), signal),
     ]);
     if (q && vectors) {
       neural.embedder = embedConfig()!.model;
-      // Same weighting as the library: the dense order decides, BM25 backfills.
-      const w = neuralFusion();
-      const fused = new Map<number, number>();
-      const keyOf = (c: {sourceId: string; heading: string}) => `${c.sourceId}\0${c.heading}`;
-      const indexOf = new Map(chunks.map((c, i) => [keyOf(c), i]));
-      lexical
-        .filter((c) => c.rank !== null)
-        .forEach((c, r) => {
-          const i = indexOf.get(keyOf(c));
-          if (i !== undefined) fused.set(i, (fused.get(i) ?? 0) + w.bm25 / (RRF_K + r + 1));
-        });
-      denseRanking(q, vectors, CANDIDATES).forEach(({index}, r) => fused.set(index, (fused.get(index) ?? 0) + w.neural / (RRF_K + r + 1)));
-      candidates = [...fused.entries()]
-        .sort((a, b) => b[1] - a[1])
+      const matches = Array.from(bm25().scores(question), (score, index) => ({index, score}));
+      candidates = blend(Float64Array.from(vectors, (v) => cosine(q, v)), matches, UPLOAD_SERVER_WEIGHT)
         .slice(0, CANDIDATES)
-        .map(([i, score], r) => ({...chunks[i], score, rank: r + 1}));
+        .map(({index, score}, r) => ({...chunks[index], score, rank: r + 1}));
     }
   }
   if (!neural.embedder) {

@@ -37,6 +37,8 @@ import {createHash} from 'node:crypto';
 
 const QUERY_INSTRUCTION =
   'Given a mathematics question, retrieve passages from study notes and documents that answer it';
+/** For uploads, which can be about anything: Qwen3-Embedding's own search instruction. */
+export const UPLOAD_INSTRUCTION = 'Given a web search query, retrieve relevant passages that answer the query';
 const RERANK_INSTRUCTION = 'Judge whether the passage helps answer the mathematics question';
 
 const EMBED_TIMEOUT_MS = Number(process.env.LEMMA_EMBED_TIMEOUT_MS) || 20_000;
@@ -145,13 +147,13 @@ export function passageForEmbedding(context: string, text: string): string {
   return out.slice(0, 6000);
 }
 
-export function queryForEmbedding(question: string): string {
+export function queryForEmbedding(question: string, instruction = QUERY_INSTRUCTION): string {
   const q = verbalizeTex(question);
   switch (embedFamily()) {
     case 'gemma':
       return `task: ${gemmaTask()} | query: ${q}`;
     case 'qwen3':
-      return `Instruct: ${QUERY_INSTRUCTION}\nQuery: ${q}`;
+      return `Instruct: ${instruction}\nQuery: ${q}`;
     default:
       return q;
   }
@@ -203,11 +205,11 @@ export async function embedPassages(texts: string[], signal?: AbortSignal): Prom
   }
 }
 
-export async function embedQuery(question: string, signal?: AbortSignal): Promise<Float32Array | null> {
+export async function embedQuery(question: string, signal?: AbortSignal, instruction?: string): Promise<Float32Array | null> {
   const ep = embedConfig();
   if (!ep || isDown('embed')) return null;
   try {
-    return (await embedRaw(ep, [queryForEmbedding(question)], signal))[0];
+    return (await embedRaw(ep, [queryForEmbedding(question, instruction)], signal))[0];
   } catch (error) {
     if (!signal?.aborted) markDown('embed', error);
     return null;
