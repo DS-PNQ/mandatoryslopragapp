@@ -173,6 +173,8 @@ To decide between them for this app, `bench/embed-eval.ts` runs 52 student-style
 | EmbeddingGemma 2 alone, "question answering" prompt | 75.0% | 98.1% | 100% | 0.835 | | |
 | EmbeddingGemma 2 alone, truncated to 256-d | 71.2% | 98.1% | 100% | 0.815 | | |
 
+On the current 163-passage library, against the built-in question encoder, see [Against the Qwen3 servers](docs/low-compute-rag.md#against-the-qwen3-servers): Qwen3-Embedding puts the right passage first more often (74% against 62% on held-out questions), ties for the top six, and takes about 50 times longer per question on a CPU.
+
 What this says:
 
 - **Qwen3-Embedding retrieves better on maths.** It puts the right passage first 92% of the time against EmbeddingGemma 2's 77%; both have it in the top six almost always. With six passages going to the model, both work, but Qwen3's first passage is more often the one that matters.

@@ -34,7 +34,7 @@ Each cell is hit@1 / recall@6 / MRR@10.
 
 Compared question by question with the old retriever, the sparse index gained 18 top hits and lost 4 (two-sided sign test, p = 0.004). Recall@6 gained 12 and lost 4 (p = 0.08), so that improvement is likely but not settled. Adding the encoder gained another 20 top hits and lost 7 (p = 0.02), and gained 10 in the top six and lost 1 (p = 0.01).
 
-The README's 92.3% for Qwen3-Embedding-0.6B was measured on the older 110-passage library and was not rerun, so it is not in this table.
+The optional Qwen3 servers are compared [below](#against-the-qwen3-servers).
 
 ## Findings
 
@@ -76,6 +76,31 @@ Test questions came from other people this time. [QASPER](https://huggingface.co
 - **On maths the gain is similar but less certain.** With these notes uploaded as one file, hit@1 went from 50.0% to 56.9% and hit@6 from 77.5% to 82.4% on the 102 questions.
 
 The first question on an upload takes about 0.5 s for a paper and 1.2 s for formula-heavy notes. Later ones take about 20 ms, since most of their passages have been read already. On a serverless host a new instance starts without those vectors.
+
+## Against the Qwen3 servers
+
+The app can also use Qwen3-Embedding-0.6B and Qwen3-Reranker-0.6B from llama.cpp servers. Both were rerun on the current library, as 8-bit files on the same 4 CPU cores. Library cells are hit@1 / recall@6 / MRR@10.
+
+| Library | Built-in (default) | Qwen3 embeddings | Qwen3 embeddings + reranker |
+|---|---|---|---|
+| Tuning, 52 questions | 80.8 / 100 / 0.878 | 92.3 / 100 / 0.958 | not rerun |
+| Held-out, 50 questions | 62.0 / 92.0 / 0.731 | 74.0 / 94.0 / 0.825 | 84.0 / 98.0 / 0.897 |
+| Terms, 12 questions | 91.7 / 100 / 0.958 | 91.7 / 100 / 0.958 | not rerun |
+| Per question | 3–6 ms | 200–320 ms | 14 s |
+| Encoding the library | done offline | 57 s per server start | 65 s per server start |
+
+| Uploads (hit@1 / hit@6) | Built-in (default) | Qwen3 embeddings |
+|---|---|---|
+| These notes as one file, 102 questions | 56.9 / 82.4 | 71.6 / 96.1 |
+| First 60 QASPER test papers, 156 questions on the 46 long enough to rank | 26.3 / 71.2 | 19.9 / 66.7 |
+| First question on an upload | 0.4–1.2 s | 14–56 s |
+
+- **On maths, Qwen3 is better at putting the right passage first.** On the 102 library questions it gained 16 and lost 4 (p = 0.01). The top six is a tie, 99 against 98, and six passages are what the answer model reads.
+- **The reranker is the most accurate and by far the slowest.** Against the built-in search it gained 12 first places and lost 1 on the held-out questions (p = 0.003).
+- **On research papers Qwen3 did worse**, and no better than BM25 alone (21.2 / 67.9 on the same papers). Two likely reasons, neither tested: with an embedding server the app gives BM25 almost no weight, and its instruction to Qwen3 says the question is about mathematics.
+- **On a slow CPU Qwen3 can time out on uploads.** These runs allowed 120 s per batch of 32 passages. The app's default is 20 s (`LEMMA_EMBED_TIMEOUT_MS`), after which it falls back to the built-in encoder.
+
+So the built-in encoder stays the default, and Qwen3 is worth running where there is a GPU.
 
 ## What changed in the app
 
