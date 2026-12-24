@@ -8,6 +8,9 @@
 // The blend and the 256 dimensions were chosen on the tuning and terms sets of
 // bench/; docs/low-compute-rag.md has the comparison.
 //
+// Uploads (encodeUploads in hybrid.ts) use the same model for both sides, but
+// only on the passages BM25 likes best, when a question is asked.
+//
 // The model file is fetched at build time (scripts/fetch-encoder.ts). If it or
 // the ONNX runtime is missing, or LEMMA_ENCODER=off, search uses the sparse
 // index alone.
@@ -17,9 +20,10 @@ import path from 'node:path';
 import type {InferenceSession} from 'onnxruntime-node';
 
 export const ENCODER_MODEL = 'mdbr-leaf-ir';
-/** Share of the blended score that comes from the encoder; the rest is sparse. */
-const ENCODER_WEIGHT = 0.8;
-const QUERY_PROMPT = 'Represent this sentence for searching relevant passages: ';
+/** Share of the blended library score that comes from the encoder; the rest is sparse. */
+const LIBRARY_WEIGHT = 0.8;
+/** The question side's prompt; passages have none. */
+export const QUERY_PROMPT = 'Represent this sentence for searching relevant passages: ';
 const MAX_TOKENS = 512;
 const CLS = 101;
 const SEP = 102;
@@ -32,7 +36,8 @@ export interface DenseFile {
   passages: {id: string; hash: string; vector: string}[];
 }
 
-function unit(v: ArrayLike<number>, dim: number): Float32Array {
+/** The first `dim` values, scaled to length 1. */
+export function unit(v: ArrayLike<number>, dim = v.length): Float32Array {
   const out = new Float32Array(dim);
   let n = 0;
   for (let i = 0; i < dim; i++) n += v[i] * v[i];
@@ -67,7 +72,7 @@ export function encoderPath(): string {
   return path.join(process.cwd(), 'generated', 'encoder', 'model_quantized.onnx');
 }
 
-type Encode = (question: string, tokenize: (text: string) => number[]) => Promise<Float32Array | null>;
+type Encode = (text: string, tokenize: (text: string) => number[]) => Promise<Float32Array | null>;
 let encoder: Promise<Encode | null> | undefined;
 
 async function load(): Promise<Encode | null> {
@@ -75,8 +80,8 @@ async function load(): Promise<Encode | null> {
   try {
     const {InferenceSession: Session, Tensor} = await import('onnxruntime-node');
     const session: InferenceSession = await Session.create(encoderPath(), {intraOpNumThreads: 1, interOpNumThreads: 1});
-    return async (question, tokenize) => {
-      const ids = [CLS, ...tokenize(QUERY_PROMPT + question).slice(0, MAX_TOKENS - 2), SEP];
+    return async (text, tokenize) => {
+      const ids = [CLS, ...tokenize(text).slice(0, MAX_TOKENS - 2), SEP];
       const row = (value: (id: number) => number) =>
         new Tensor('int64', BigInt64Array.from(ids, (id) => BigInt(value(id))), [1, ids.length]);
       try {
@@ -86,13 +91,13 @@ async function load(): Promise<Encode | null> {
         );
         return out.sentence_embedding.data as Float32Array;
       } catch (error) {
-        console.warn('[lemmaslop] question encoder failed, using the sparse index alone:', error);
+        console.warn('[lemmaslop] question encoder failed, searching without it:', error);
         return null;
       }
     };
   } catch (error) {
     const reason = error instanceof Error ? error.message.split('\n')[0] : error;
-    console.warn('[lemmaslop] question encoder unavailable, searching with the sparse index alone:', reason);
+    console.warn('[lemmaslop] question encoder unavailable, searching without it:', reason);
     return null;
   }
 }
@@ -124,13 +129,21 @@ function spread(scores: Float64Array): Float64Array {
   return scores.map((s) => (max > mean ? (s - mean) / (max - mean) : 0));
 }
 
-/** Blends the two rankings, best passage first. */
-export function blend(dense: Float64Array, sparse: {index: number; score: number}[]): {index: number; score: number}[] {
+/**
+ * Blends encoder scores with sparse or BM25 scores, best passage first.
+ * @param matches Passages the other ranking found; the rest count as 0 there.
+ * @param weight The encoder's share.
+ */
+export function blend(
+  dense: Float64Array,
+  matches: {index: number; score: number}[],
+  weight = LIBRARY_WEIGHT,
+): {index: number; score: number}[] {
   const lexical = new Float64Array(dense.length);
-  for (const {index, score} of sparse) lexical[index] = score;
+  for (const {index, score} of matches) lexical[index] = score;
   const d = spread(dense);
   const l = spread(lexical);
-  return Array.from(d, (x, index) => ({index, score: ENCODER_WEIGHT * x + (1 - ENCODER_WEIGHT) * l[index]})).sort(
+  return Array.from(d, (x, index) => ({index, score: weight * x + (1 - weight) * l[index]})).sort(
     (a, b) => b.score - a.score || a.index - b.index,
   );
 }

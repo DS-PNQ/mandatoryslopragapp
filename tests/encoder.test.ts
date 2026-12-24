@@ -4,8 +4,9 @@
 import assert from 'node:assert/strict';
 import {existsSync, readFileSync} from 'node:fs';
 import {afterEach, test} from 'node:test';
+import {clearUploadCache, rankUploads, uploadSelection, type Attachment} from '../lib/uploads/retrieve';
 import {blend, DenseIndex, ENCODER_MODEL, encoderPath, questionEncoder, resetEncoder, type DenseFile} from '../lib/rag/encoder';
-import {searchLibrary} from '../lib/rag/hybrid';
+import {searchLibrary, searchUploads} from '../lib/rag/hybrid';
 import {getRetriever} from '../lib/rag/load';
 import {checkEncoding} from '../lib/rag/sparse';
 
@@ -72,4 +73,39 @@ test('retrieval quality with the encoder stays above the measured floor', {skip}
     assert.ok(h1 / items.length >= first, `${set}: hit@1 ${(h1 / items.length).toFixed(3)} < ${first}`);
     assert.ok(r6 / items.length >= six, `${set}: recall@6 ${(r6 / items.length).toFixed(3)} < ${six}`);
   }
+});
+
+/** The library as an uploaded text file: large enough to be ranked, not sent whole. */
+const upload: Attachment = {id: 'notes', name: 'notes.txt', kind: 'text', text: chunks.map((c) => c.text).join('\n\n')};
+
+test('uploads are reordered by meaning, reading 30 passages at most', {skip}, async () => {
+  clearUploadCache();
+  const question = 'Why do the terms 1/n shrink to zero but their total still grows without bound?';
+  const first = await searchUploads(question, [upload], 6);
+  assert.equal(first.neural.embedder, ENCODER_MODEL);
+  // BM25 alone does not have the harmonic series in its first six.
+  const harmonic = (c: {rank: number | null; text: string}) => c.rank !== null && /harmonic series/.test(c.text);
+  assert.ok(!rankUploads(question, [upload], 6).some(harmonic));
+  assert.ok(first.chunks.some(harmonic));
+  assert.deepEqual(first.chunks.map((c) => c.rank), [1, 2, 3, 4, 5, 6, null], 'six ranked, then the opening');
+  assert.equal(first.chunks[6].heading, 'Part 1');
+  const {vectors} = uploadSelection([upload]);
+  assert.equal(vectors.size, 30);
+  // Asking again reuses the vectors.
+  const kept = [...vectors.values()];
+  assert.deepEqual((await searchUploads(question, [upload], 6)).chunks, first.chunks);
+  assert.deepEqual([...uploadSelection([upload]).vectors.values()].map((v, i) => v === kept[i]), kept.map(() => true));
+});
+
+test('uploads keep the BM25 order when the encoder is off or no word matches', async () => {
+  const question = 'eigenvalues of a symmetric matrix';
+  process.env.LEMMA_ENCODER = 'off';
+  const off = await searchUploads(question, [upload], 6);
+  assert.equal(off.neural.embedder, null);
+  assert.deepEqual(off.chunks, rankUploads(question, [upload], 6));
+  delete process.env.LEMMA_ENCODER;
+  resetEncoder();
+  const none = await searchUploads('quokka husbandry', [upload], 6);
+  assert.equal(none.neural.embedder, null);
+  assert.deepEqual(none.chunks, rankUploads('quokka husbandry', [upload], 6));
 });

@@ -8,7 +8,8 @@
 //             retrieve.ts) into 20 candidates, then the cross-encoder reranks
 //             them down to k. With neither, LSA and BM25 are fused with equal
 //             weights.
-//   uploads:  the same, with BM25 as the lexical list.
+//   uploads:  with an embedding server the same, with BM25 as the lexical list;
+//             else the question encoder reorders the best BM25 matches.
 //
 // Why dense-first: on bench/retrieval-eval.json (52 questions) equal-weight
 // fusion cut Qwen3-Embedding's hit@1 from 92% to 69%; see bench/fusion-eval.ts.
@@ -19,16 +20,23 @@
 // Nothing here needs a server or the network: without the encoder's files the
 // app still runs anywhere (Vercel, a laptop, the tests).
 
-import {rankUploads, sendsWhole, uploadSelection, type Attachment, type RankedUploadChunk} from '../uploads/retrieve';
-import {blend, ENCODER_MODEL, questionEncoder} from './encoder';
+import {openings, rankUploads, sendsWhole, uploadSelection, type Attachment, type RankedUploadChunk} from '../uploads/retrieve';
+import {blend, ENCODER_MODEL, QUERY_PROMPT, questionEncoder, unit} from './encoder';
 import {getDense, getRetriever, getSparse} from './load';
-import {denseRanking, embedConfig, embedPassages, embedQuery, passageForEmbedding, rerankConfig, rerankOrder} from './neural';
+import {cosine, denseRanking, embedConfig, embedPassages, embedQuery, passageForEmbedding, rerankConfig, rerankOrder} from './neural';
 import {neuralFusion, type RetrievalResult} from './retrieve';
 
 const CANDIDATES = 20;
 /** Off-topic text scored up to 0.94 on whole words; the one evaluation question with no library word, 5.9. */
 const SPARSE_FLOOR = 4;
 const RRF_K = 60;
+/**
+ * Upload passages the encoder reads per question, about 20 ms each the first
+ * time, and its share of the score. Reading every passage was no better, even
+ * with 1,200 of them (docs/low-compute-rag.md).
+ */
+const UPLOAD_CANDIDATES = 30;
+const UPLOAD_WEIGHT = 0.6;
 
 export interface NeuralTrace {
   /** Model name of the embedder, when its ranking was fused in. */
@@ -88,7 +96,7 @@ export async function searchLibrary(
       ranking = sparse;
       const dense = getDense();
       const encode = dense && (await questionEncoder());
-      const question = await encode?.(query, (text) => index.tokenize(text));
+      const question = await encode?.(QUERY_PROMPT + query, (text) => index.tokenize(text));
       if (dense && question) {
         ranking = blend(dense.scores(question), sparse);
         neural.embedder = ENCODER_MODEL;
@@ -117,8 +125,43 @@ export async function searchLibrary(
 }
 
 /**
+ * Reorders the best BM25 matches with the question encoder. Null when it is not
+ * available, or when no word of the question is in the uploads: then the
+ * openings that BM25 falls back to answer "what is this about?" better.
+ */
+async function encodeUploads(question: string, attachments: Attachment[], signal?: AbortSignal): Promise<RankedUploadChunk[] | null> {
+  const {chunks, bm25, vectors} = uploadSelection(attachments);
+  const matches = Array.from(bm25().scores(question), (score, index) => ({index, score}))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, UPLOAD_CANDIDATES);
+  const index = getSparse(); // for its tokenizer; both models share a vocabulary
+  const encode = index && matches[0]?.score > 0 ? await questionEncoder() : null;
+  if (!index || !encode) return null;
+  const vector = async (text: string) => {
+    const v = await encode(text, (t) => index.tokenize(t));
+    return v && unit(v);
+  };
+  const q = await vector(QUERY_PROMPT + question);
+  if (!q) return null;
+  const dense = new Float64Array(matches.length);
+  for (const [i, m] of matches.entries()) {
+    if (signal?.aborted) return null;
+    const v = vectors.get(m.index) ?? (await vector(chunks[m.index].text));
+    if (!v) return null;
+    vectors.set(m.index, v);
+    dense[i] = cosine(q, v);
+  }
+  return blend(dense, matches.map((m, i) => ({index: i, score: m.score})), UPLOAD_WEIGHT).map(({index: i, score}, r) => ({
+    ...chunks[matches[i].index],
+    score,
+    rank: r + 1,
+  }));
+}
+
+/**
  * Ranks upload passages. Small selections are still sent whole; larger ones
- * fuse BM25 with neural embeddings and are reranked when servers are set.
+ * fuse BM25 with neural embeddings, from a server or the question encoder, and
+ * are reranked when a server is set.
  */
 export async function searchUploads(
   question: string,
@@ -128,10 +171,7 @@ export async function searchUploads(
 ): Promise<{chunks: RankedUploadChunk[]; neural: NeuralTrace}> {
   const neural: NeuralTrace = {embedder: null, reranker: null};
   const lexical = rankUploads(question, attachments, CANDIDATES);
-  // Sent whole (small) or no neural stage configured: nothing to add.
-  if (lexical.length === 0 || sendsWhole(attachments) || (!embedConfig() && !rerankConfig())) {
-    return {chunks: rankUploads(question, attachments, k), neural};
-  }
+  if (lexical.length === 0 || sendsWhole(attachments)) return {chunks: lexical, neural};
 
   let candidates = lexical;
   if (embedConfig()) {
@@ -160,6 +200,13 @@ export async function searchUploads(
         .map(([i, score], r) => ({...chunks[i], score, rank: r + 1}));
     }
   }
+  if (!neural.embedder) {
+    const encoded = await encodeUploads(question, attachments, signal);
+    if (encoded) {
+      neural.embedder = ENCODER_MODEL;
+      candidates = encoded.slice(0, CANDIDATES);
+    } else if (!rerankConfig()) return {chunks: rankUploads(question, attachments, k), neural};
+  }
 
   let picked = candidates.slice(0, k);
   if (rerankConfig() && candidates.length > 1) {
@@ -171,8 +218,9 @@ export async function searchUploads(
   }
   // Keep the opening chunk of each source, as the lexical ranking does.
   const seen = new Set(picked.map((c) => `${c.sourceId}\0${c.heading}`));
-  for (const c of lexical) {
-    if (c.rank === null && !seen.has(`${c.sourceId}\0${c.heading}`) && picked.length < k + 2) picked.push(c);
+  const {chunks} = uploadSelection(attachments);
+  for (const c of openings(chunks).map((i) => chunks[i])) {
+    if (!seen.has(`${c.sourceId}\0${c.heading}`) && picked.length < k + 2) picked.push({...c, score: 0, rank: null});
   }
   return {chunks: picked, neural};
 }

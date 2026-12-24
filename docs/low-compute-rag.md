@@ -56,6 +56,27 @@ The README's 92.3% for Qwen3-Embedding-0.6B was measured on the older 110-passag
 
 **Cutting passages by score gap was rejected.** Adaptive-k drops everything after the largest gap in the scores ([arXiv:2506.08479](https://arxiv.org/abs/2506.08479)). It is aimed at very long contexts. With six short passages, keeping at least three saved about two passages per question and lost 4 points of tuning recall and 2 of held-out.
 
+## Uploads
+
+Uploads cannot be encoded offline, so the question is how much to encode when someone asks. A passage costs about 20 ms on one thread, more when it is full of formulas. At the size limit, about 1,400 passages, encoding everything would take roughly half a minute.
+
+Test questions came from other people this time. [QASPER](https://huggingface.co/datasets/allenai/qasper) has questions about research papers, with the evidence paragraphs marked. The rule was chosen on its dev split (764 questions, 231 papers) and then run once on its test split and on ten science and economics articles from [SQuAD](https://github.com/rajpurkar/SQuAD-explorer), joined into one 395-passage notebook. Cells are hit@1 / hit@6 / MRR@10.
+
+| Ranking | QASPER test, 615 questions | SQuAD, 2,070 questions |
+|---|---|---|
+| BM25 (before) | 22.1 / 66.7 / 0.382 | 83.2 / 97.0 / 0.891 |
+| Encoder alone, every passage | 26.2 / 70.6 / 0.427 | 78.2 / 95.8 / 0.853 |
+| 60% encoder, 40% BM25, every passage | 27.6 / 73.0 / 0.446 | 86.0 / 98.6 / 0.914 |
+| **Same, only BM25's best 30 passages (now the default)** | **27.8 / 72.8 / 0.448** | **85.7 / 98.1 / 0.910** |
+
+- **Thirty passages are enough.** Joining 40 dev papers into notebooks of about 1,200 passages, reading 30 found evidence in the top six for 36.0% of questions, the same as reading all of them. So the cost per question has a fixed ceiling, and nothing extra happens at upload.
+- **The blend matters more here than in the library.** On SQuAD, whose questions reuse the article's words, the encoder alone was worse than BM25. The blend beat both on both sets.
+- **The gains are significant.** Against BM25, hit@1 gained 72 questions and lost 37 on QASPER (p = 0.001), and gained 123 and lost 72 on SQuAD (p < 0.001). Hit@6 gained 81 and lost 43, and gained 33 and lost 10 (both p < 0.001).
+- **Shorter input was not a good saving.** Reading only the first 128 tokens of a passage cost 2 to 3 points of hit@6 on the dev split.
+- **On maths the gain is similar but less certain.** With these notes uploaded as one file, hit@1 went from 50.0% to 56.9% and hit@6 from 77.5% to 82.4% on the 102 questions.
+
+The first question on an upload takes about 0.5 s for a paper and 1.2 s for formula-heavy notes. Later ones take about 20 ms, since most of their passages have been read already. On a serverless host a new instance starts without those vectors.
+
 ## What changed in the app
 
 - `scripts/encode_library.py` encodes the notes with both document models. Its output is committed: `content/sparse/library.json` (235 KB) with the tokenizer vocabulary (232 KB), and `content/dense/library.json` (71 KB).
@@ -70,14 +91,14 @@ The README's 92.3% for Qwen3-Embedding-0.6B was measured on the older 110-passag
 
 - The evaluation is small, and the questions, notes and study bank come from the same author. Real student questions may be harder.
 - Held-out scores are well below tuning scores for every retriever. The newer notes overlap more, and some questions avoid every key word on purpose.
-- Uploaded files still use BM25, because their passages would have to be encoded when a question is asked.
+- A passage in an upload that BM25 does not rank in its best 30 is never seen by the encoder.
+- The QASPER papers are about language processing, not mathematics.
 - Python timings for LEAF and the static embeddings are not directly comparable with the TypeScript timings.
 - Answer quality with a language model was not measured, only whether the right passage was found.
 
 ## If you want to go further
 
-1. Use the question encoder for uploads too. Encoding a 200-token passage takes about 22 ms on one thread, so a long PDF would need its vectors cached at upload time. There is no evaluation set for uploads yet.
-2. Use the reranker only when the top two sparse scores are close. It took 10.8 s per question on CPU in the earlier test, so skipping it on easy questions would save the most time. This has not been measured.
-3. Collect real questions that found the wrong passage and add them to `bench/`.
+1. Use the reranker only when the top two sparse scores are close. It took 10.8 s per question on CPU in the earlier test, so skipping it on easy questions would save the most time. This has not been measured.
+2. Collect real questions that found the wrong passage and add them to `bench/`.
 
-Reproduce with `npx tsx bench/builtin-eval.ts`; set `LEMMA_ENCODER=off` for the sparse index alone, or `LEMMA_SPARSE=off` for the old retriever.
+Reproduce with `npx tsx bench/builtin-eval.ts`; set `LEMMA_ENCODER=off` for the sparse index alone, or `LEMMA_SPARSE=off` for the old retriever. For uploads, `npx tsx bench/upload-eval.ts qasper-test-v0.3.json 220`; it counts evidence a little differently, so its figures differ by up to a point.

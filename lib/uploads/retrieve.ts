@@ -158,6 +158,8 @@ export interface UploadSelection {
   chunks: UploadChunk[];
   /** Characters across all chunks. */
   total: number;
+  /** Question-encoder vectors by chunk index, filled in as questions need them. */
+  vectors: Map<number, Float32Array>;
   /** Built on first use, only when the selection is too large to send whole. */
   bm25(): Bm25;
   /** Frees the native index when the selection leaves the cache. */
@@ -187,6 +189,7 @@ export function uploadSelection(attachments: Attachment[]): UploadSelection {
   const selection: UploadSelection = {
     chunks,
     total: chunks.reduce((n, c) => n + c.text.length, 0),
+    vectors: new Map(),
     bm25: () => (index ??= buildBm25(chunks.map((c) => c.text))),
     dispose: () => index?.free?.(),
   };
@@ -210,6 +213,13 @@ export function sendsWhole(attachments: Attachment[]): boolean {
   return uploadSelection(attachments).total <= WHOLE_LIMIT;
 }
 
+/** Index of the first chunk of each source. */
+export function openings(chunks: UploadChunk[]): number[] {
+  const firsts = new Map<string, number>();
+  chunks.forEach((c, i) => (firsts.has(c.sourceId) ? null : firsts.set(c.sourceId, i)));
+  return [...firsts.values()];
+}
+
 /**
  * Picks the upload passages for a question. Small uploads are sent whole, in
  * order. Larger ones are ranked with BM25; the opening chunk of each source is
@@ -228,9 +238,7 @@ export function rankUploads(question: string, attachments: Attachment[], k = 6):
   const picked = new Map<number, number | null>();
   order.slice(0, k).forEach(([, i], r) => picked.set(i, r + 1));
   // Opening chunk of each source.
-  const firsts = new Map<string, number>();
-  chunks.forEach((c, i) => (firsts.has(c.sourceId) ? null : firsts.set(c.sourceId, i)));
-  for (const i of firsts.values()) if (!picked.has(i) && picked.size < k + 2) picked.set(i, null);
+  for (const i of openings(chunks)) if (!picked.has(i) && picked.size < k + 2) picked.set(i, null);
   // Nothing matched: fall back to the start of each source.
   if (order.length === 0) {
     for (let i = 0; i < chunks.length && picked.size < k; i++) if (!picked.has(i)) picked.set(i, null);

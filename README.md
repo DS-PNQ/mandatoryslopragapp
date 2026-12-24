@@ -22,7 +22,7 @@ The left panel works like a notebook's source list. **Add sources** (or drag fil
 
 Files are 15 MB at most and a notebook holds 12. The server only parses an upload and returns its text; it stores nothing. The browser keeps the sources in IndexedDB, so they survive a reload, and sends the selected ones with each question. Each source has a switch, and so does the notes library.
 
-At question time the uploads are split into passages of about 1,100 characters. If everything selected fits in about 14,000 characters it is all sent; otherwise BM25 picks the best six passages plus the opening of each file. Each selection of files is chunked and indexed once and cached by content hash, so later questions about the same files only score (see "Rust text core" below). Upload passages are numbered first, then up to three library passages (six when nothing is uploaded), then images. Images need a vision model (Opus, or Bonsai with its vision projector); LFM3 reads text only, and the composer says so when an image is selected.
+At question time the uploads are split into passages of about 1,100 characters. If everything selected fits in about 14,000 characters it is all sent; otherwise the best six passages are sent, plus the opening of each file. BM25 finds the 30 closest passages and the built-in question encoder reorders them by meaning (see [Built-in retrieval](#built-in-retrieval)); without the encoder, BM25 decides. Each selection of files is chunked and indexed once and cached by content hash, so later questions about the same files only score (see "Rust text core" below). Upload passages are numbered first, then up to three library passages (six when nothing is uploaded), then images. Images need a vision model (Opus, or Bonsai with its vision projector); LFM3 reads text only, and the composer says so when an image is selected.
 
 ### Scanned PDFs without Opus
 
@@ -115,7 +115,14 @@ On the current 163-passage library, measured with `npx tsx bench/builtin-eval.ts
 
 Two document encoders ran once, and their output is committed: OpenSearch's [neural-sparse doc-v3-distill](https://huggingface.co/opensearch-project/opensearch-neural-sparse-encoding-doc-v3-distill) in `content/sparse/` and Snowflake's [Arctic-embed-m v1.5](https://huggingface.co/Snowflake/snowflake-arctic-embed-m-v1.5) in `content/dense/`. Questions are encoded by MongoDB's [LEAF-IR](https://huggingface.co/MongoDB/mdbr-leaf-ir), which shares Arctic's vector space (all three Apache 2.0).
 
-`npm run dev` and `npm run build` download LEAF-IR's 23 MB file from Hugging Face the first time, pinned and checked by SHA-256, into `generated/encoder/`. It runs on the CPU through `onnxruntime-node`, an optional dependency. If the download or the runtime is missing, or with `LEMMA_ENCODER=off`, search uses the sparse index alone. Behind a proxy, set `NODE_USE_ENV_PROXY=1` (Node 22.21 or newer) so the download uses `HTTPS_PROXY`. Uploads do not use the encoder; they are ranked by BM25 unless an embedding server is set. The research behind this choice, the alternatives measured and the limits are in [docs/low-compute-rag.md](docs/low-compute-rag.md).
+`npm run dev` and `npm run build` download LEAF-IR's 23 MB file from Hugging Face the first time, pinned and checked by SHA-256, into `generated/encoder/`. It runs on the CPU through `onnxruntime-node`, an optional dependency. If the download or the runtime is missing, or with `LEMMA_ENCODER=off`, search uses the sparse index alone. Behind a proxy, set `NODE_USE_ENV_PROXY=1` (Node 22.21 or newer) so the download uses `HTTPS_PROXY`.
+
+**Uploads** use the same encoder, but only when a question is asked: it reads the 30 passages BM25 ranks highest, and its score counts for 60%, BM25's for 40%. Vectors are kept in memory while the same files stay selected. Measured with `bench/upload-eval.ts` (hit@1 / hit@6):
+
+| Upload ranking | QASPER test, 615 questions on 181 research papers | These notes as one file, 102 questions | First question on an upload | Later questions |
+|---|---|---|---|---|
+| BM25 (`LEMMA_ENCODER=off`) | 22.1% / 66.3% | 50.0% / 77.5% | 1–4 ms | about 1 ms |
+| **BM25 + question encoder (now)** | **27.6% / 72.0%** | **56.9% / 82.4%** | 0.5–1.2 s | about 20 ms | The research behind this choice, the alternatives measured and the limits are in [docs/low-compute-rag.md](docs/low-compute-rag.md).
 
 ## Neural retrieval (optional)
 
@@ -146,7 +153,7 @@ Then set `LEMMA_EMBED_URL=http://127.0.0.1:8097/v1` and `LEMMA_RERANK_URL=http:/
 - **Each model's own prompts.** Qwen3-Embedding gets an instruction on queries (its model card reports 1–5% lower retrieval without one) and bare passages. EmbeddingGemma 2 gets `task: search result | query: …` and `title: <note § section> | text: …`, its documented retrieval format. The format follows the model name, or `LEMMA_EMBED_PROMPTS`. `LEMMA_EMBED_DIM` truncates vectors (Matryoshka) for either.
 - **Context headers.** Each passage is embedded with its note and section ("Infinite series § Ratio test") or its file and page, the cheap form of contextual retrieval: a chunk that says "the series converges" is embedded knowing which series.
 - **LaTeX verbalised for the embedder.** `\sum` becomes "sum" and `x^2` "x squared", since embedding natural-language statements of theorems beats embedding raw LaTeX ([arXiv:2602.05216](https://arxiv.org/abs/2602.05216)). The answer model still reads the original text.
-- **Uploads too.** Large uploads (over about 14,000 characters) are ranked by BM25 and embeddings fused with RRF, then reranked. Vectors are cached by content hash, so each passage is embedded once per server process; the library is embedded once, on the first question.
+- **Uploads too.** With an embedding server, large uploads (over about 14,000 characters) are ranked by its embeddings with BM25 breaking ties, then reranked. Vectors are cached by content hash, so each passage is embedded once per server process; the library is embedded once, on the first question.
 - **Never blocking.** Every call has a timeout; a failing endpoint is skipped for a minute and retrieval falls back to the built-in index.
 
 ### Choosing the embedder
